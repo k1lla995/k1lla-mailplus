@@ -83,13 +83,7 @@ const s3Service = {
 			Key: key
 		}));
 
-		return new Response(result.Body, {
-			headers: {
-				'Content-Type': result.ContentType || 'application/octet-stream',
-				'Content-Disposition': result.ContentDisposition || null,
-				'Cache-Control': result.CacheControl || null
-			}
-		});
+		return new Response(result.Body);
 	},
 
 

@@ -27,7 +27,7 @@ function containsUnsafeCss(value) {
 	return /(?:expression\s*\(|javascript\s*:|behavior\s*:|-moz-binding\s*:|@import)/i.test(value);
 }
 
-export function sanitizeEmailHtml(html) {
+export function sanitizeEmailHtml(html, { preview = false } = {}) {
 	const { document } = parseHTML(String(html || ''));
 
 	document.querySelectorAll(FORBIDDEN_TAGS.join(',')).forEach(element => element.remove());
@@ -41,6 +41,11 @@ export function sanitizeEmailHtml(html) {
 
 			if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
 				element.removeAttribute(attribute.name);
+				return;
+			}
+
+			if (preview && tagName === 'img' && name === 'src' && value.startsWith('{{domain}}attachments/')) {
+				element.setAttribute('src', '?image=' + encodeURIComponent(value.slice('{{domain}}'.length)));
 				return;
 			}
 

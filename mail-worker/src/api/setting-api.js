@@ -51,11 +51,7 @@ app.delete('/setting/deletePwaIcon', async (c) => {
 
 app.get('/setting/pwaManifest', async (c) => {
 	const setting = await settingService.query(c);
-	const icon = setting.pwaIcon
-		? (setting.r2Domain
-			? `${setting.r2Domain.replace(/\/$/, '').replace(/^([^:]+)$/, 'https://$1')}/${setting.pwaIcon}`
-			: `/${setting.pwaIcon}`)
-		: '/codex-pet-favicon.png';
+	const icon = setting.pwaIcon ? '/api/oss/' + setting.pwaIcon : '/codex-pet-favicon.png';
 
 	return c.json({
 		name: setting.title || 'k1lla-mailplus',

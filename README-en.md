@@ -409,13 +409,17 @@ As admin, open **System Settings** and configure as needed:
 
 1. Public registration and invite codes (registration keys).
 2. Turnstile (bot protection for signup / login abuse).
-3. Send provider (e.g. Resend token) and object storage domain (R2 custom domain for attachments).
+3. Configure a send provider such as Resend. Keep the bucket private. The Worker authorizes attachment requests without a public bucket domain.
 4. Telegram bot (optional mail push).
 5. Blocklists / spam rules (see **Built-in Spam Rules Guide** below).
 
 ---
 
 ### Step 8: Upgrade an existing instance
+
+> **Upgrading from legacy sessions** — Deploy the frontend and Worker together. Users must sign in again once and old Telegram preview links expire. The session table is created automatically. No new secret is needed. Device sessions last up to 30 days. Changing your password requires your current password and signs out all devices.
+>
+> **Previously public attachments** — Disable [public R2 development URLs and public custom domains](https://developers.cloudflare.com/r2/buckets/public-buckets/) or [public S3 reads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html). Purge any existing CDN caches for attachments and previews. Direct public bucket URLs bypass Worker checks. The Worker still serves public backgrounds and icons.
 
 1. Deploy the new version (`pnpm deploy` or GitHub Actions).
 2. Visit once: `https://your-project-domain/api/init/your-jwt-secret` to run migrations.
@@ -447,7 +451,7 @@ Both methods need the same data: **D1 ID, KV ID, R2 bucket name, domain, admin, 
 | Cannot sign in as admin | Did you run init? Temp password correct? Exact `admin` email? |
 | Init secret mismatch | URL secret equals deployed `jwt_secret`? |
 | Login works but no incoming mail | Email Routing → this Worker? MX live? Domain in `domain`? |
-| Attachments fail | R2 bound? R2 public/custom domain set in System Settings? |
+| Attachments fail | Check sign-in, access to the message and storage bindings or S3 credentials. |
 
 ## Built-in Spam Rules Guide
 

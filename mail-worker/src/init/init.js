@@ -2,6 +2,7 @@ import settingService from '../service/setting-service';
 import emailUtils from '../utils/email-utils';
 import {emailConst} from "../const/entity-const";
 import loginService from '../service/login-service';
+import { ensureSessionSchema } from '../security/session-service';
 
 const DUPLICATE_SCHEMA_ERROR = /duplicate\s+(?:column(?:\s+name)?|index(?:\s+name)?)|(?:column|index)\s+.+\s+already\s+exists/i;
 
@@ -72,6 +73,8 @@ const dbInit = {
 		await this.v4_1DB(c);
 		await this.v4_2DB(c);
 		await this.v4_3DB(c);
+		await c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_attachment_email_key ON attachments(email_id, key)').run();
+		await ensureSessionSchema(c.env.db);
 		await settingService.refresh(c);
 	},
 

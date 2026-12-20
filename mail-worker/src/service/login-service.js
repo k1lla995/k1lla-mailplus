@@ -2,11 +2,7 @@ import BizError from '../error/biz-error';
 import userService from './user-service';
 import emailUtils from '../utils/email-utils';
 import { isDel, settingConst, userConst } from '../const/entity-const';
-import JwtUtils from '../utils/jwt-utils';
-import { v4 as uuidv4 } from 'uuid';
-import KvConst from '../const/kv-const';
-import constant from '../const/constant';
-import userContext from '../security/user-context';
+import { createSession } from '../security/session-service';
 import verifyUtils from '../utils/verify-utils';
 import accountService from './account-service';
 import settingService from './setting-service';
@@ -15,7 +11,6 @@ import cryptoUtils from '../utils/crypto-utils';
 import turnstileService from './turnstile-service';
 import roleService from './role-service';
 import regKeyService from './reg-key-service';
-import dayjs from 'dayjs';
 import { toUtc } from '../utils/date-uitil';
 import { t } from '../i18n/i18n.js';
 import verifyRecordService from './verify-record-service';
@@ -196,19 +191,19 @@ const loginService = {
 		return { type: regKeyRow.roleId, regKeyId: regKeyRow.regKeyId };
 	},
 
-	async login(c, params, noVerifyPwd = false) {
+	async login(c, params) {
 
 		const { email, password, token } = params;
 
-		if ((!email || !password) && !noVerifyPwd) {
+		if (!email || typeof password !== 'string' || !password) {
 			throw new BizError(t('emailAndPwdEmpty'));
 		}
 
 		const { loginVerify, loginVerifyCount } = await settingService.query(c);
-		if (!noVerifyPwd && loginVerify === settingConst.registerVerify.OPEN) {
+		if (loginVerify === settingConst.registerVerify.OPEN) {
 			await turnstileService.verify(c, token);
 		}
-		if (!noVerifyPwd && loginVerify === settingConst.registerVerify.COUNT &&
+		if (loginVerify === settingConst.registerVerify.COUNT &&
 			await verifyRecordService.isOpenLoginVerify(c, loginVerifyCount)) {
 			await turnstileService.verify(c, token);
 		}
@@ -228,54 +223,15 @@ const loginService = {
 			throw new BizError(t('isBanUser'));
 		}
 
-		if (!await cryptoUtils.verifyPassword(password, userRow.salt, userRow.password) && !noVerifyPwd) {
+		if (!await cryptoUtils.verifyPassword(password, userRow.salt, userRow.password)) {
 			await verifyRecordService.increaseLoginCount(c);
 			throw new BizError(t('IncorrectPwd'));
 		}
 
-		if (!noVerifyPwd) {
-			await verifyRecordService.clearLoginCount(c);
-		}
-
-		const uuid = uuidv4();
-		const jwt = await JwtUtils.generateToken(c,{ userId: userRow.userId, token: uuid });
-
-		let authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userRow.userId, { type: 'json' });
-
-		if (authInfo && (authInfo.user.email === userRow.email)) {
-
-			if (authInfo.tokens.length > 10) {
-				authInfo.tokens.shift();
-			}
-
-			authInfo.tokens.push(uuid);
-
-		} else {
-
-			authInfo = {
-				tokens: [],
-				user: userRow,
-				refreshTime: dayjs().toISOString()
-			};
-
-			authInfo.tokens.push(uuid);
-
-		}
-
+		await verifyRecordService.clearLoginCount(c);
 		await userService.updateUserInfo(c, userRow.userId);
-
-		await c.env.kv.put(KvConst.AUTH_INFO + userRow.userId, JSON.stringify(authInfo), { expirationTtl: constant.TOKEN_EXPIRE });
-		return jwt;
-	},
-
-	async logout(c, userId) {
-		const token =userContext.getToken(c);
-		const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' });
-		const index = authInfo.tokens.findIndex(item => item === token);
-		authInfo.tokens.splice(index, 1);
-		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo));
+		return createSession(c, userRow);
 	}
-
 };
 
 export default loginService;

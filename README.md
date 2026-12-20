@@ -407,13 +407,17 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 
 1. 是否开放注册、注册是否需要邀请码（注册码）。
 2. Turnstile 人机验证（降低恶意注册 / 撞库）。
-3. 发信服务（如 Resend Token）、对象存储域名（R2 自定义域，若使用附件）。
+3. 发信服务（如 Resend Token）。附件通过 Worker 验证权限，存储桶请保持私有，无需配置公开域名。
 4. Telegram 机器人（可选，用于邮件推送）。
 5. 邮件黑名单 / 垃圾规则（可参考下文「内置垃圾邮件规则教程」）。
 
 ---
 
 ### 第 8 步：升级已有实例
+
+> **从旧版会话升级**：请一起发布前后端。现有用户需要重新登录一次，旧 Telegram 预览链接会失效。会话表自动创建，无需新密钥。每个设备登录最长有效 30 天，修改密码需要输入当前密码，成功后所有设备都要重新登录。
+>
+> **曾公开过附件的站点**：关闭 [R2 公开开发地址和公开自定义域名](https://developers.cloudflare.com/r2/buckets/public-buckets/) 或 [S3 公共读取](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)，清除 CDN 上旧的附件和预览缓存。Worker 无法限制绕过应用的存储桶直链。站点背景和图标仍由 Worker 公开提供。
 
 1. 拉取 / 部署新版本代码（本地 `pnpm deploy` 或 GitHub Actions）。
 2. 再访问一次：`https://你的项目域名/api/init/你的jwt_secret`  
@@ -446,7 +450,7 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 | 无法登录管理员 | 是否完成 init；临时密码是否抄错；`admin` 是否与登录邮箱完全一致 |
 | init 失败 secret mismatch | URL 中的密钥是否等于当前部署的 `jwt_secret` |
 | 能登录但收不到信 | Email Routing 是否指向本 Worker；MX 是否生效；收件地址域名是否在 `domain` 中 |
-| 附件失败 | 是否绑定 R2；系统设置中 R2 访问域名是否配置 |
+| 附件失败 | 确认已登录、附件所属邮件仍可访问，并检查当前存储绑定或 S3 凭证 |
 
 ## 内置垃圾邮件规则教程
 

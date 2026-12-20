@@ -224,8 +224,10 @@ const userTelegramService = {
 	},
 
 	async recipient(c, userId) {
-		return orm(c).select({ chatId: userTelegram.chatId }).from(userTelegram)
-			.where(and(eq(userTelegram.userId, userId), eq(userTelegram.authorized, 1), eq(userTelegram.pushEnabled, 1)))
+		return orm(c).select({ chatId: userTelegram.chatId, updatedAt: userTelegram.updatedAt }).from(userTelegram)
+			.innerJoin(user, eq(user.userId, userTelegram.userId))
+			.where(and(eq(userTelegram.userId, userId), eq(userTelegram.authorized, 1), eq(userTelegram.pushEnabled, 1),
+				eq(user.isDel, isDel.NORMAL), eq(user.status, userConst.status.NORMAL)))
 			.get();
 	}
 };

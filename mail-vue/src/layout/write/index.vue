@@ -139,14 +139,12 @@ import {useEmailStore} from "@/store/email.js";
 import {fileToBase64, formatBytes} from "@/utils/file-utils.js";
 import {getIconByName} from "@/utils/icon-utils.js";
 import sendPercent from "@/components/send-percent/index.vue"
-import {toOssDomain} from "@/utils/convert.js";
+import {resolveInlineImages} from "@/request/attachment.js";
 import {formatDetailDate} from "@/utils/day.js";
-import {useSettingStore} from "@/store/setting.js";
 import {userDraftStore} from "@/store/draft.js";
 import db from "@/db/db.js";
 import dayjs from "dayjs";
 import {useI18n} from "vue-i18n";
-import router from "@/router/index.js";
 import {ElMessageBox} from "element-plus";
 import {contactList, recentRecipientList} from "@/request/contact.js";
 import {translationConfig, translationTranslate} from '@/request/translation.js'
@@ -161,7 +159,6 @@ defineExpose({
 
 const {t} = useI18n()
 const draftStore = userDraftStore()
-const settingStore = useSettingStore()
 const emailStore = useEmailStore();
 const accountStore = useAccountStore()
 const editor = ref({})
@@ -449,10 +446,6 @@ async function sendEmail() {
       message: h('span', {style: 'color: teal'}, e.message),
       position: 'bottom-right'
     })
-    if (e.code === 401) {
-      localStorage.removeItem('token');
-      router.replace('/login');
-    }
     show.value = true
   }).finally(() => {
     percentMessage.close()
@@ -486,7 +479,8 @@ function focusChange() {
   if (selectStatus) openSelect()
 }
 
-function openForward(email) {
+async function openForward(email) {
+  const content = await resolveInlineImages(email.content, email.emailId)
   resetForm();
 
   email.subject = email.subject || ''
@@ -498,7 +492,7 @@ function openForward(email) {
 
   setTimeout(() => {
     defValue.value = `
-      ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
+      ${sanitizeEmailHtml(content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${escapeText(email.text)}</pre>`}
     `
     open()
 
@@ -512,8 +506,8 @@ function openForward(email) {
   });
 }
 
-function openReply(email) {
-
+async function openReply(email) {
+  const content = await resolveInlineImages(email.content, email.emailId)
   resetForm();
 
   email.subject = email.subject || ''
@@ -534,11 +528,11 @@ function openReply(email) {
     <div></div>
     <div>
     <br>
-        ${formatDetailDate(email.createTime)} ${email.name} &lt${email.sendEmail}&gt ${t('wrote')}:
+        ${formatDetailDate(email.createTime)} ${escapeText(email.name)} &lt;${escapeText(email.sendEmail)}&gt; ${t('wrote')}:
     </div>
     <blockquote class="mceNonEditable" style="margin: 0 0 0 0.8ex;border-left: 1px solid rgb(204,204,204);padding-left: 1ex;">
-      <articl>
-          ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
+      <article>
+          ${sanitizeEmailHtml(content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${escapeText(email.text)}</pre>`}
       </article>
     </blockquote>`
     open()
@@ -553,10 +547,10 @@ function openReply(email) {
 
 }
 
-function formatImage(content) {
-  content = content || '';
-  const domain = settingStore.settings.r2Domain;
-  return content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
+function escapeText(value) {
+  const span = document.createElement('span')
+  span.textContent = value || ''
+  return span.innerHTML
 }
 
 function open() {

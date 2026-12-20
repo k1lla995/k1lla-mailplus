@@ -39,7 +39,7 @@
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
           </div>
           <el-scrollbar class="htm-scrollbar motion-body" :class="attachments.length === 0 ? 'bottom-distance' : ''">
-            <ShadowHtml class="shadow-html" :html="formatImage(email.content)" v-if="email.content" />
+            <ShadowHtml class="shadow-html" :html="messageHtml" v-if="email.content" />
             <pre v-else class="email-text" >{{email.text}}</pre>
           </el-scrollbar>
           <div class="att motion-attachments" v-if="attachments.length > 0">
@@ -50,16 +50,16 @@
             <div class="att-box">
 
               <div class="att-item" v-for="att in attachments" :key="att.attId">
-                <div class="att-icon" @click="showImage(att.key)">
+                <div class="att-icon" @click="showImage(att)">
                   <Icon v-bind="getIconByName(att.filename)" />
                 </div>
-                <div class="att-name" @click="showImage(att.key)">
+                <div class="att-name" @click="showImage(att)">
                   {{ att.filename }}
                 </div>
                 <div class="att-size">{{ formatBytes(att.size) }}</div>
                 <div class="opt-icon att-icon">
-                  <Icon v-if="isImage(att.filename)" icon="hugeicons:view" width="22" height="22" @click="showImage(att.key)"/>
-                  <a :href="cvtR2Url(att.key)" download>
+                  <Icon v-if="isImage(att.filename)" icon="hugeicons:view" width="22" height="22" @click="showImage(att)"/>
+                  <a href="#" @click.prevent="downloadAttachment(att)" :aria-label="att.filename">
                     <Icon icon="system-uicons:push-down" width="22" height="22"/>
                   </a>
                 </div>
@@ -76,7 +76,7 @@
         v-if="showPreview"
         :url-list="srcList"
         show-progress
-        @close="showPreview = false"
+        @close="closePreview"
     />
   </div>
 </template>
@@ -92,9 +92,8 @@ import {useAccountStore} from "@/store/account.js";
 import {formatDetailDate} from "@/utils/day.js";
 import {starAdd, starCancel} from "@/request/star.js";
 import {getExtName, formatBytes} from "@/utils/file-utils.js";
-import {cvtR2Url,toOssDomain} from "@/utils/convert.js";
+import {fetchAttachment, resolveInlineImages} from "@/request/attachment.js";
 import {getIconByName} from "@/utils/icon-utils.js";
-import {useSettingStore} from "@/store/setting.js";
 import {allEmailDelete} from "@/request/all-email.js";
 import {useUiStore} from "@/store/ui.js";
 import {useI18n} from "vue-i18n";
@@ -103,7 +102,6 @@ import { gsap, reduceMotion } from '@/utils/motion.js'
 import TranslationDialog from '@/components/translation-dialog/index.vue'
 
 const uiStore = useUiStore();
-const settingStore = useSettingStore();
 const accountStore = useAccountStore();
 const emailStore = useEmailStore();
 const router = useRouter()
@@ -115,6 +113,15 @@ const srcList = reactive([])
 const contentRoot = ref(null)
 const translationDialogRef = ref(null)
 let contentTimeline
+const messageHtml = ref('')
+watch(email, async (mail, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  closePreview()
+  messageHtml.value = (mail?.content || '').replaceAll('{{domain}}attachments/', 'cid:')
+  const html = await resolveInlineImages(mail?.content, mail?.emailId)
+  if (active) messageHtml.value = html
+}, { immediate: true })
 
 const { t } = useI18n()
 watch(() => accountStore.currentAccountId, () => {
@@ -130,6 +137,7 @@ watch(email, (currentEmail) => {
 }, { flush: 'post' })
 
 onUnmounted(() => {
+  closePreview()
   emailStore.contentData.showUnread = false;
   contentTimeline?.kill()
 })
@@ -182,22 +190,40 @@ function toMessage(message) {
   }
 }
 
-function formatImage(content) {
-  content = content || '';
-  const domain = settingStore.settings.r2Domain;
-  return  content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
+function closePreview() {
+  showPreview.value = false
+  for (const url of srcList.splice(0)) URL.revokeObjectURL(url)
 }
 
-function showImage(key) {
-  if (!isImage(key)) return;
-  const url = cvtR2Url(key)
-  srcList.length = 0
-  srcList.push(url)
-  showPreview.value = true
+async function showImage(att) {
+  if (!isImage(att.filename)) return
+  const mail = email.value
+  try {
+    const blob = await fetchAttachment(mail.emailId, att.key)
+    if (email.value !== mail || !contentRoot.value) return
+    closePreview()
+    srcList.push(URL.createObjectURL(blob))
+    showPreview.value = true
+  } catch {
+    ElMessage.error(t('attachmentUnavailable'))
+  }
+}
+
+async function downloadAttachment(att) {
+  try {
+    const blob = await fetchAttachment(email.value.emailId, att.key)
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = att.filename || 'attachment'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  } catch {
+    ElMessage.error(t('attachmentUnavailable'))
+  }
 }
 
 function isImage(filename) {
-  return ['png', 'jpg', 'jpeg', 'bmp', 'gif','jfif'].includes(getExtName(filename))
+  return ['png', 'jpg', 'jpeg', 'bmp', 'gif','jfif'].includes(getExtName(filename || ''))
 }
 
 function formateReceive(recipient) {

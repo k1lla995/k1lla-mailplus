@@ -329,8 +329,6 @@ const emailService = {
 
 		const { resendTokens, r2Domain, send, domainList } = await settingService.query(c);
 
-		let { imageDataList, html } = await attService.toImageUrlHtml(c, content);
-
 		//判断是否关闭发件功能
 		if (send === settingConst.send.CLOSE) {
 			throw new BizError(t('disabledSend'), 403);
@@ -421,12 +419,13 @@ const emailService = {
 
 			emailRow = await this.selectById(c, emailId);
 
-			if (!emailRow) {
+			if (!emailRow || emailRow.userId !== userId) {
 				throw new BizError(t('notExistEmailReply'));
 			}
 
 		}
 
+		let { imageDataList, html } = await attService.toImageUrlHtml(c, content, userId);
 		let sendResult = {};
 
 		//存在站外邮箱时，如果配置了 Cloudflare Email Service 就优先使用，否则使用 Resend
@@ -522,12 +521,12 @@ const emailService = {
 			await attService.saveSendAtt(c, attachments, userId, accountId, emailResult.emailId);
 		}
 
-		const attList = await attService.selectByEmailIds(c, [emailResult.emailId]);
-		emailResult.attList = attList;
+		const allAttachments = await orm(c).select().from(att).where(eq(att.emailId, emailResult.emailId)).all();
+		emailResult.attList = allAttachments.filter(item => item.type === attConst.type.ATT);
 
 		//如果全是站内接收方，直接写入数据库
 		if (allInternal) {
-			await this.HandleOnSiteEmail(c, receiveEmail, emailResult, attList);
+			await this.HandleOnSiteEmail(c, receiveEmail, emailResult, allAttachments);
 		}
 
 		const dateStr = dayjs().format('YYYY-MM-DD');
@@ -849,7 +848,7 @@ const emailService = {
 
 			r2domain = domainUtils.toOssDomain(r2domain)
 
-			if (src && src.startsWith(r2domain + '/')) {
+			if (r2domain && src?.startsWith(r2domain + '/attachments/')) {
 				img.setAttribute('src', src.replace(r2domain + '/', '{{domain}}'));
 			}
 

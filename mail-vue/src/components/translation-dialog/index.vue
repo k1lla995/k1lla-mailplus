@@ -26,6 +26,7 @@ import { Icon } from '@iconify/vue';
 import { useI18n } from 'vue-i18n';
 import { translationConfig, translationTranslate } from '@/request/translation.js';
 import { ElMessage } from 'element-plus';
+import { resolveInlineImages } from '@/request/attachment.js';
 import { sanitizeEmailHtml } from '@/utils/sanitize-html.js';
 
 defineExpose({ openEmail });
@@ -67,7 +68,8 @@ async function translate() {
   try {
     const translation = await translationTranslate({ emailId: requestEmailId, targetLanguage: requestTargetLanguage });
     if (currentSessionId !== sessionId) return;
-    result.value = translation;
+    const html = await resolveInlineImages(translation.html, requestEmailId);
+    if (currentSessionId === sessionId) result.value = { ...translation, html };
   } catch (error) {
     if (currentSessionId !== sessionId) return;
     ElMessage({ message: error?.message || t('translationFailed'), type: 'error', plain: true });

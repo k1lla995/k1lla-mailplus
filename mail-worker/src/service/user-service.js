@@ -4,7 +4,6 @@ import orm from '../entity/orm';
 import user from '../entity/user';
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { emailConst, isDel, roleConst, userConst } from '../const/entity-const';
-import kvConst from '../const/kv-const';
 import KvConst from '../const/kv-const';
 import cryptoUtils from '../utils/crypto-utils';
 import emailService from './email-service';
@@ -58,15 +57,24 @@ const userService = {
 	},
 
 
-	async resetPassword(c, params, userId) {
+	async resetPassword(c, { currentPassword, password }, userId) {
+		const row = await this.selectById(c, userId);
+		if (!row || typeof currentPassword !== 'string' ||
+			!await cryptoUtils.verifyPassword(currentPassword, row.salt, row.password)) {
+			throw new BizError(t('IncorrectPwd'));
+		}
+		await this.updatePassword(c, userId, password, row.salt);
+	},
 
-		const { password } = params;
-
-		if (password.length < 6) {
+	async updatePassword(c, userId, password, previousSalt) {
+		if (typeof password !== 'string' || password.length < 6) {
 			throw new BizError(t('pwdMinLength'));
 		}
 		const { salt, hash } = await cryptoUtils.hashPassword(password);
-		await orm(c).update(user).set({ password: hash, salt: salt }).where(eq(user.userId, userId)).run();
+		const updated = await orm(c).update(user).set({ password: hash, salt }).where(and(
+			eq(user.userId, userId), eq(user.salt, previousSalt)
+		)).run();
+		if (!updated.meta.changes) throw new BizError(t('authExpired'), 401);
 	},
 
 	async recoverAdmin(c, userId, password) {
@@ -182,7 +190,7 @@ const userService = {
 
 	async delete(c, userId) {
 		await orm(c).update(user).set({ isDel: isDel.DELETE }).where(eq(user.userId, userId)).run();
-		await c.env.kv.delete(kvConst.AUTH_INFO + userId)
+		await c.env.kv.delete(KvConst.AUTH_INFO + userId)
 	},
 
 	async physicsDelete(c, params) {
@@ -340,9 +348,8 @@ const userService = {
 	async setPwd(c, params) {
 
 		const { password, userId } = params;
-		await accessControlService.assertCanManageUser(c, userId);
-		await this.resetPassword(c, { password }, userId);
-		await c.env.kv.delete(KvConst.AUTH_INFO + userId);
+		const target = await accessControlService.assertCanManageUser(c, userId);
+		await this.updatePassword(c, userId, password, target.salt);
 	},
 
 	async setStatus(c, params) {

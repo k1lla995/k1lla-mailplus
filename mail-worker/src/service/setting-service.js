@@ -228,9 +228,6 @@ const settingService = {
 		}
 
 		const settingData = await this.query(c);
-		if ((await r2Service.storageType(c)) !== 'KV' && !settingData.r2Domain) {
-			throw new BizError(t('noOsDomainUpBack'));
-		}
 
 		const file = fileUtils.base64ToFile(pwaIcon, 'pwa-icon');
 		if (file.type !== 'image/png') {

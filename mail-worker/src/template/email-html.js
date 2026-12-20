@@ -1,16 +1,15 @@
-import domainUtils from '../utils/domain-uitls';
 import { sanitizeEmailHtml } from '../utils/html-sanitize-utils';
 
-export default function emailHtmlTemplate(html, domain) {
-	html = sanitizeEmailHtml(html);
-	html = html.replace(/{{domain}}/g, domainUtils.toOssDomain(domain) + '/');
+export const previewPolicy = "default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
+export default function emailHtmlTemplate(content) {
+	const html = sanitizeEmailHtml(content, { preview: true });
 	return `<!DOCTYPE html>
 <html lang='en'>
 <head>
     <meta charset='UTF-8'>
     <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-    <meta http-equiv='Content-Security-Policy' content="default-src 'none'; img-src https: http: data:; media-src https: http: data:; font-src https: data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv='Content-Security-Policy' content="${previewPolicy}">
     <style>
         * {
             box-sizing: border-box;

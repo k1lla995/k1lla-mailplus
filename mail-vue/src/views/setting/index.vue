@@ -107,10 +107,11 @@
         <el-button type="primary" @click="deleteConfirm">{{$t('deleteUserBtn')}}</el-button>
       </div>
     </div>
-    <el-dialog v-model="pwdShow" :title="$t('changePassword')" width="340">
+    <el-dialog v-model="pwdShow" @closed="clearPasswords" :title="$t('changePassword')" width="340">
       <div class="update-pwd">
-        <el-input type="password" :placeholder="$t('newPassword')" v-model="form.password" autocomplete="off"/>
-        <el-input type="password" :placeholder="$t('confirmPassword')" v-model="form.newPwd" autocomplete="off"/>
+        <el-input type="password" :placeholder="$t('currentPassword')" v-model="form.currentPassword" autocomplete="current-password"/>
+        <el-input type="password" :placeholder="$t('newPassword')" v-model="form.password" autocomplete="new-password"/>
+        <el-input type="password" :placeholder="$t('confirmPassword')" v-model="form.newPwd" autocomplete="new-password"/>
         <el-button type="primary" :loading="setPwdLoading" @click="submitPwd">{{$t('save')}}</el-button>
       </div>
     </el-dialog>
@@ -152,6 +153,7 @@
   </div>
 </template>
 <script setup>
+import {clearLocalSession} from '@/utils/session.js'
 import {reactive, ref, defineOptions} from 'vue'
 import {createTelegramBinding, resetPassword, setTelegramPush, telegramConfig, unbindTelegram, userDelete} from "@/request/my.js";
 import {useUserStore} from "@/store/user.js";
@@ -371,6 +373,7 @@ loadTranslationConfig()
 
 const pwdShow = ref(false)
 const form = reactive({
+  currentPassword: '',
   password: '',
   newPwd: '',
 })
@@ -405,7 +408,7 @@ const deleteConfirm = () => {
     type: 'warning'
   }).then(() => {
     userDelete().then(() => {
-      localStorage.removeItem('token');
+      clearLocalSession();
       router.replace('/login');
       ElMessage({
         message: t('delSuccessMsg'),
@@ -417,9 +420,15 @@ const deleteConfirm = () => {
 }
 
 
-function submitPwd() {
+function clearPasswords() {
+  form.currentPassword = ''
+  form.password = ''
+  form.newPwd = ''
+}
 
-  if (!form.password) {
+function submitPwd() {
+  if (setPwdLoading.value) return
+  if (!form.currentPassword || !form.password) {
     ElMessage({
       message: t('emptyPwdMsg'),
       type: 'error',
@@ -447,20 +456,17 @@ function submitPwd() {
   }
 
   setPwdLoading.value = true
-  resetPassword(form.password).then(() => {
-    ElMessage({
-      message: t('saveSuccessMsg'),
-      type: 'success',
-      plain: true,
-    })
+  resetPassword(form.password, form.currentPassword).then(() => {
+    clearPasswords()
     pwdShow.value = false
-    setPwdLoading.value = false
-    form.password = ''
-    form.newPwd = ''
+    clearLocalSession()
+    router.replace('/login')
+    ElMessage({ message: t('passwordChanged'), type: 'success', plain: true })
   }).catch(() => {
+    form.currentPassword = ''
+  }).finally(() => {
     setPwdLoading.value = false
   })
-
 }
 
 </script>

@@ -1,3 +1,4 @@
+import {clearLocalSession} from '@/utils/session.js'
 import axios from "axios";
 import router from "@/router";
 import i18n from "@/i18n/index.js";
@@ -21,11 +22,7 @@ http.interceptors.response.use((res) => {
             const noMsg = res.config.noMsg;
             const data = res.data
 
-            if (noMsg) {
-
-                data.code === 200 ? resolve(data.data) : reject(data)
-
-            } else if (data.code === 401) {
+            if (data.code === 401 && res.config.headers.Authorization === localStorage.getItem('token')) {
                 ElMessage({
                     message: data.message,
                     type: 'error',
@@ -33,9 +30,11 @@ http.interceptors.response.use((res) => {
                     grouping: true,
                     repeatNum: -4,
                 })
-                localStorage.removeItem('token')
+                clearLocalSession()
                 router.replace('/login')
-                reject(data)
+                return reject(data)
+            } else if (noMsg) {
+                return data.code === 200 ? resolve(data.data) : reject(data)
             } else if (data.code === 403) {
                 ElMessage({
                     message: data.message,

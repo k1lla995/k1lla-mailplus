@@ -8,6 +8,7 @@ import { attConst } from '../const/entity-const';
 import { parseHTML } from 'linkedom';
 import { v4 as uuidv4 } from 'uuid';
 import domainUtils from '../utils/domain-uitls';
+import { isAttachmentKey } from './file-access-service';
 import settingService from "./setting-service";
 
 const attService = {
@@ -18,13 +19,13 @@ const attService = {
 
 			let metadate = {
 				contentType: attachment.mimeType,
+				cacheControl: 'private, no-store',
 			}
 
 			if (!attachment.contentId) {
 				metadate.contentDisposition = `attachment;filename=${attachment.filename}`
 			} else {
 				metadate.contentDisposition = `inline;filename=${attachment.filename}`
-				metadate.cacheControl = `max-age=259200`
 			}
 
 			await r2Service.putObj(c, attachment.key, attachment.content, metadate);
@@ -47,9 +48,10 @@ const attService = {
 		).all();
 	},
 
-	async toImageUrlHtml(c, content) {
+	async toImageUrlHtml(c, content, userId) {
 
 		const { r2Domain } = await settingService.query(c);
+		const domain = domainUtils.toOssDomain(r2Domain);
 
 		const { document } = parseHTML(content);
 
@@ -81,26 +83,12 @@ const attService = {
 				imageDataList.push(attData);
 			}
 
-			//邮件正文站内图片转cid附件
-			if (src && (src.startsWith(domainUtils.toOssDomain(r2Domain)) || src.startsWith('attachments/'))) {
-
-				const cid = uuidv4().replace(/-/g, '')
+			// Legacy drafts may contain an object URL. Resolve only this sender's own images.
+			const key = domain && src?.startsWith(domain + '/') ? src.slice(domain.length + 1) : src;
+			if (isAttachmentKey(key)) {
+				const cid = uuidv4().replace(/-/g, '');
 				img.setAttribute('src', 'cid:' + cid);
-
-				const attData = {};
-
-				if (src.startsWith(domainUtils.toOssDomain(r2Domain))) {
-					attData.key = src.replace(domainUtils.toOssDomain(r2Domain) + '/','');
-				}
-
-				if (src.startsWith('attachments/')) {
-					attData.key = src;
-				}
-
-				attData.contentId = cid;
-				attData.type = attConst.type.EMBED;
-				imageDataList.push(attData);
-
+				imageDataList.push({ key, contentId: cid, type: attConst.type.EMBED });
 			}
 
 			const hasInlineWidth = img.hasAttribute('width');
@@ -115,7 +103,7 @@ const attService = {
 
 		//查询已有内嵌url图片信息
 		const keys = [...new Set(imageDataList.filter(item => !item.content).map(item => item.key))];
-		const dbImageList  = await this.selectOneByKeys(c, keys);
+		const dbImageList  = await this.selectOneByKeys(c, keys, userId);
 
 		//设置给当前附件
 		await Promise.all(imageDataList.map(async image => {
@@ -157,7 +145,7 @@ const attService = {
 			attData.key = att.key;
 			attData.size = att.buff.length;
 			attData.filename = att.filename;
-			attData.mimeType = att.type;
+			attData.mimeType = att.contentType || att.type;
 			attData.type = attConst.type.ATT;
 			attDataList.push(attData);
 		}
@@ -166,7 +154,8 @@ const attService = {
 
 		for (let att of attList) {
 			await r2Service.putObj(c, att.key, att.buff, {
-				contentType: att.type,
+				contentType: att.contentType || att.type,
+				cacheControl: 'private, no-store',
 				contentDisposition: `attachment;filename=${att.filename}`
 			});
 		}
@@ -185,7 +174,7 @@ const attService = {
 			}
 			await r2Service.putObj(c, attData.key, attData.buff, {
 				contentType: attData.mimeType,
-				cacheControl: `max-age=259200`,
+				cacheControl: 'private, no-store',
 				contentDisposition: `inline;filename=${attData.filename}`
 			});
 			delete attData.buff;
@@ -262,11 +251,13 @@ const attService = {
 		await this.removeAttByField(c, "account_id", [accountId])
 	},
 
-	selectOneByKeys(c, keys) {
-		if (!keys || keys.length === 0) {
+	selectOneByKeys(c, keys, userId) {
+		if (!userId || !keys || keys.length === 0) {
 			return []
 		}
-		return orm(c).select().from(att).where(inArray(att.key, keys)).orderBy(desc(att.attId)).groupBy(att.key).all();
+		return orm(c).select().from(att).where(and(
+			eq(att.userId, userId), eq(att.type, attConst.type.EMBED), inArray(att.key, keys)
+		)).orderBy(desc(att.attId)).groupBy(att.key).all();
 	}
 };
 

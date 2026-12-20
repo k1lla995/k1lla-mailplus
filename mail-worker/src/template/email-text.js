@@ -1,4 +1,5 @@
 export default function emailTextTemplate(text) {
+	const escaped = String(text ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 	return `<!DOCTYPE html>
 <html lang='en' >
 <head>
@@ -29,7 +30,7 @@ export default function emailTextTemplate(text) {
     </style>
 </head>
 <body>
-<span>${text}</span>
+<span>${escaped}</span>
 </body>
 </html>`
 }

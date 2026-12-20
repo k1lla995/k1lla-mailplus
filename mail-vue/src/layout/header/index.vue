@@ -116,6 +116,7 @@
 </template>
 
 <script setup>
+import {clearLocalSession} from '@/utils/session.js'
 import router from "@/router";
 import hanburger from '@/components/hamburger/index.vue'
 import {logout} from "@/request/login.js";
@@ -317,7 +318,7 @@ onUnmounted(() => stopInteractiveMotion())
 function clickLogout() {
   logoutLoading.value = true
   logout().then(() => {
-    localStorage.removeItem("token")
+    clearLocalSession()
     router.replace('/login')
   }).finally(() => {
     logoutLoading.value = false

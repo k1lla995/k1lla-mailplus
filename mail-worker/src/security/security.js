@@ -1,6 +1,6 @@
 import BizError from '../error/biz-error';
 import constant from '../const/constant';
-import jwtUtils from '../utils/jwt-utils';
+import { getSession } from './session-service';
 import KvConst from '../const/kv-const';
 import dayjs from 'dayjs';
 import userService from '../service/user-service';
@@ -12,7 +12,7 @@ import adminUtils from '../utils/admin-utils';
 const exclude = [
 	'/login',
 	'/register',
-	'/oss',
+	'/oss/',
 	'/setting/websiteConfig',
 	'/setting/pwaManifest',
 	'/webhooks',
@@ -117,22 +117,9 @@ app.use('*', async (c, next) => {
 	}
 
 
-	const jwt = c.req.header(constant.TOKEN_HEADER);
-
-	const result = await jwtUtils.verifyToken(c, jwt);
-
-	if (!result) {
-		throw new BizError(t('authExpired'), 401);
-	}
-
-	const { userId, token } = result;
-	const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' });
-
-	if (!authInfo) {
-		throw new BizError(t('authExpired'), 401);
-	}
-
-	if (!authInfo.tokens.includes(token)) {
+	const session = await getSession(c);
+	if (!session) {
+		if (path === '/email/attachment') return c.body(null, 401, { 'Cache-Control': 'private, no-store' });
 		throw new BizError(t('authExpired'), 401);
 	}
 
@@ -142,7 +129,7 @@ app.use('*', async (c, next) => {
 
 	if (permIndex > -1) {
 
-		const permKeys = await permService.userPermKeys(c, authInfo.user.userId);
+		const permKeys = await permService.userPermKeys(c, session.user.userId);
 
 		const userPaths = permKeyToPaths(permKeys);
 
@@ -150,22 +137,18 @@ app.use('*', async (c, next) => {
 			return path.startsWith(item);
 		});
 
-		if (userPermIndex === -1 && !adminUtils.isAdminUser(authInfo.user, c.env.admin)) {
+		if (userPermIndex === -1 && !adminUtils.isAdminUser(session.user, c.env.admin)) {
 			throw new BizError(t('unauthorized'), 403);
 		}
 
 	}
 
-	const refreshTime = dayjs(authInfo.refreshTime).startOf('day');
-	const nowTime = dayjs().startOf('day')
-
-	if (!nowTime.isSame(refreshTime)) {
-		authInfo.refreshTime = dayjs().toISOString();
-		await userService.updateUserInfo(c, authInfo.user.userId);
-		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo), { expirationTtl: constant.TOKEN_EXPIRE });
+	if (!dayjs().isSame(dayjs(session.user.activeTime), 'day')) {
+		await userService.updateUserInfo(c, session.user.userId);
 	}
 
-	c.set('user',authInfo.user)
+	c.set('user', session.user);
+	c.set('sessionToken', session.token);
 
 	return await next();
 });

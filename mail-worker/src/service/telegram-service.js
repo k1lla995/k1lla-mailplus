@@ -1,15 +1,11 @@
 import orm from '../entity/orm';
-import email from '../entity/email';
 import setting from '../entity/setting';
 import settingService from './setting-service';
 import jwtUtils from '../utils/jwt-utils';
 import emailMsgTemplate from '../template/email-msg';
-import emailTextTemplate from '../template/email-text';
-import emailHtmlTemplate from '../template/email-html';
 import domainUtils from '../utils/domain-uitls';
 import userTelegramService from './user-telegram-service';
 import BizError from '../error/biz-error';
-import { eq } from 'drizzle-orm';
 
 const BIND_CODE_RE = /^\/start(?:@\w+)?(?:\s+bind_?([a-f0-9]{36}))?\s*$/i;
 const TELEGRAM_REQUEST_TIMEOUT_MS = 10_000;
@@ -67,28 +63,34 @@ async function replyTelegram(token, chatId, text) {
 }
 
 const telegramService = {
-	async getEmailContent(c, params) {
-		const result = await jwtUtils.verifyToken(c, params.token);
-		if (!result) return emailTextTemplate('Access denied');
-		const emailRow = await orm(c).select().from(email).where(eq(email.emailId, result.emailId)).get();
-		if (!emailRow) return emailTextTemplate('The email does not exist');
-		if (emailRow.content) {
-			const { r2Domain } = await settingService.query(c);
-			return emailHtmlTemplate(emailRow.content, r2Domain);
-		}
-		return emailTextTemplate(emailRow.text || '');
+	async preview(c, token) {
+		const claims = await jwtUtils.verifyToken(c, token);
+		if (claims?.purpose !== 'telegram-preview' || !claims.exp || !claims.version ||
+			!Number.isSafeInteger(claims.userId) || !Number.isSafeInteger(claims.emailId)) return null;
+
+		return c.env.db.prepare(`SELECT e.email_id AS emailId, e.user_id AS userId, e.content, e.text
+			FROM email e
+			JOIN user u ON u.user_id = e.user_id
+			JOIN account a ON a.account_id = e.account_id AND a.user_id = e.user_id
+			JOIN user_telegram tg ON tg.user_id = e.user_id
+			WHERE e.email_id = ? AND e.user_id = ? AND e.is_del = 0
+			  AND u.is_del = 0 AND u.status = 0 AND a.is_del = 0
+			  AND tg.authorized = 1 AND tg.push_enabled = 1 AND tg.chat_id <> '' AND tg.updated_at = ?`)
+			.bind(claims.emailId, claims.userId, claims.version).first();
 	},
 
 	async sendEmailToUser(c, emailRow) {
 		const recipient = await userTelegramService.recipient(c, emailRow.userId);
 		if (!recipient?.chatId) return;
-		await this.sendEmailToBot(c, emailRow, recipient.chatId);
+		await this.sendEmailToBot(c, emailRow, recipient);
 	},
 
-	async sendEmailToBot(c, emailRow, chatId) {
+	async sendEmailToBot(c, emailRow, { chatId, updatedAt }) {
 		const { tgBotToken, customDomain, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
 		if (!tgBotToken) return;
-		const jwtToken = await jwtUtils.generateToken(c, { emailId: emailRow.emailId }, 60 * 60 * 24);
+		const jwtToken = await jwtUtils.generateToken(c, {
+			purpose: 'telegram-preview', emailId: emailRow.emailId, userId: emailRow.userId, version: updatedAt
+		}, 60 * 60 * 24);
 		const webAppUrl = customDomain
 			? `${domainUtils.toOssDomain(customDomain)}/api/telegram/getEmail/${jwtToken}`
 			: 'https://www.cloudflare.com/404';

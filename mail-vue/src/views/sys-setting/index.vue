@@ -932,7 +932,7 @@ const regKeyOptions = computed(() => [
 ])
 
 const pwaIconSrc = computed(() => setting.value.pwaIcon
-    ? (setting.value.r2Domain ? cvtR2Url(setting.value.pwaIcon) : `/${setting.value.pwaIcon}`)
+    ? cvtR2Url(setting.value.pwaIcon)
     : '/codex-pet-favicon.png'
 )
 
