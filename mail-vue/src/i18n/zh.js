@@ -441,6 +441,8 @@ const zh = {
     translationConfigured: '\u5df2\u914d\u7f6e\uff08API Key \u4ec5\u4fdd\u5b58\u5728\u670d\u52a1\u5668\uff09',
     translationNotConfigured: '\u5c1a\u672a\u914d\u7f6e\u7ffb\u8bd1\u670d\u52a1\u5546',
     translationKeySaved: '\u5df2\u4fdd\u5b58 API Key\uff0c\u7559\u7a7a\u5219\u4fdd\u7559\u73b0\u6709\u5bc6\u94a5',
+    saveFailMsg: '保存失败，请重试',
+    translationDraftChanged: '草稿已更改，请重新翻译后再应用。',
     translationKeyChanged: '更换服务商或 API 地址后，请重新输入 API Key。',
     translationKeyHint: '\u5bc6\u94a5\u4f1a\u5728 Worker \u7aef\u52a0\u5bc6\u4fdd\u5b58\uff0c\u4e0d\u4f1a\u56de\u4f20\u5230\u524d\u7aef',
     configure: '\u914d\u7f6e'

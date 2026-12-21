@@ -1,4 +1,5 @@
 const en = {
+	notExist: 'This record does not exist.',
 	IncorrectPwd: 'Incorrect password',
 	addAccountDisabled: 'Add Email Address feature is disabled',
 	regDisabled: 'Sign up is disabled',

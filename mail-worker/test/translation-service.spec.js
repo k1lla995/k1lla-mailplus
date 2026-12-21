@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from 'cloudflare:test';
+import { dbInit } from '../src/init/init';
 import { parseHTML } from 'linkedom';
 import emailUtils from '../src/utils/email-utils';
 import translationService, {
@@ -200,5 +202,118 @@ describe('HTML email translation', () => {
 	it('keeps link destinations in the plain-text HTML fallback', () => {
 		expect(emailUtils.htmlToText('<p>Open <a href="https://example.com/reset">your account</a>.</p>'))
 			.toContain('your account <https://example.com/reset>');
+	});
+});
+
+describe('translation fidelity', () => {
+	it.each(['<body><p>Hello</p></body>', '<html><head><title>Skip me</title></head><p>Hello</p></html>'])('translates a partial document %s', html => {
+		const source = createTranslationSource('', html);
+		expect(source.segments).toEqual([{ id: 0, text: 'Hello' }]);
+		const result = buildTranslationResult(source, { subject: '', segments: [{ id: 0, text: '你好' }] });
+		expect(result.html).toContain('<p>你好</p>');
+		expect(result.text).toBe('你好');
+	});
+
+	it('uses the plain alternative when HTML has no visible text', () => {
+		expect(createTranslationSource('Test', 'Fallback', '<img src="logo"><div hidden>Skip</div>'))
+			.toEqual({ subject: 'Test', text: 'Fallback' });
+	});
+
+	it('preserves legitimate customer service replies and long repeated lines', () => {
+		const line = 'Sorry, we cannot assist with your order until Monday.';
+		const body = ['Hello', line, line, 'Thanks'].join('\n');
+		expect(parseTranslation({ body }, { text: 'Original' }).text).toBe(body);
+		expect(parseTranslation({ body: line }, { text: 'Original' }).text).toBe(line);
+		const source = createTranslationSource('', '<p>Original</p>');
+		const reply = '很抱歉，我们无法处理您上周提交的订单，请联系客服。';
+		expect(parseTranslation({ segments: [{ id: 0, text: reply }] }, source).text).toBe(reply);
+	});
+
+	it('unwraps an encoded translation instead of displaying its JSON as the body', () => {
+		const translation = JSON.stringify({ subject: 'Title', body: 'Body' });
+		expect(parseTranslation({ translation }, { subject: 'Original', text: 'Original' }))
+			.toEqual({ subject: 'Title', text: 'Body' });
+	});
+});
+
+describe('translation service with local D1 storage', () => {
+	const c = { env: { db: env.db, jwt_secret: 'local-test' } };
+	const config = { provider: 'custom', baseUrl: 'https://relay.example/v1', model: 'mock', apiKey: 'mock-key' };
+	let upstream;
+
+	beforeEach(async () => {
+		await dbInit.v4_3DB(c);
+		await translationService.saveConfig(c, 1, config);
+		upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+			if (options.method === 'GET') return Response.json({ data: [{ id: 'mock' }] });
+			const request = JSON.parse(options.body);
+			const source = JSON.parse(request.messages.at(-1).content.replace(/^<email-source>|<\/email-source>$/g, ''));
+			const text = JSON.stringify({
+				subject: source.subject?.toUpperCase(),
+				body: source.body?.toUpperCase(),
+				segments: source.segments?.map(({ id, text }) => ({ id, text: text.toUpperCase() }))
+			});
+			return request.system ? Response.json({ content: [{ type: 'text', text }] })
+				: Response.json({ choices: [{ message: { content: text } }] });
+		});
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	it.each([true, false])('preserves order, repeated blocks, Unicode and separators beyond 16k (HTML %s)', async html => {
+		const text = 'x'.repeat(3999) + '😀' + 'a'.repeat(16000) + ' end\n\nlast line';
+		const content = html ? '<p>' + text + '</p>' : text;
+		const result = await translationService.translate(c, 1, { subject: 'test', content });
+		expect(result.subject).toBe('TEST');
+		expect(html ? result.html : result.text).toBe(html ? '<p>' + text.toUpperCase() + '</p>' : text.toUpperCase());
+		expect(upstream.mock.calls.length).toBeGreaterThan(4);
+		for (const [, options] of upstream.mock.calls) {
+			expect(options.headers.authorization).toBe('Bearer mock-key');
+			expect(options.body).not.toMatch(/\\ud83d|\\ude00/i);
+		}
+	});
+
+	it('preserves whitespace at HTML chunk boundaries', async () => {
+		const content = '<p>' + 'a'.repeat(3999) + ' word</p>';
+		const result = await translationService.translate(c, 1, { content });
+		expect(result.html).toBe('<p>' + 'A'.repeat(3999) + ' WORD</p>');
+	});
+
+	it('fails before calling the provider if the entire mail cannot be processed', async () => {
+		await expect(translationService.translate(c, 1, { content: 'x'.repeat(130000) })).rejects.toThrow('too long');
+		expect(upstream).not.toHaveBeenCalled();
+	});
+
+	it.each(['', '/v1', '/v1/messages', '/v1/models'])('uses one Anthropic v1 prefix with base suffix %s', async suffix => {
+		await translationService.saveConfig(c, 1, { ...config, provider: 'anthropic', baseUrl: 'https://relay.example' + suffix });
+		await translationService.listModels(c, 1);
+		await translationService.translate(c, 1, { content: 'Hello' });
+		expect(upstream.mock.calls.map(([url]) => url)).toEqual(['https://relay.example/v1/models', 'https://relay.example/v1/messages']);
+	});
+
+	it.each(['/', '/v1/', '/v1/chat/completions', '/v1/models'])('uses an OpenAI relay with base suffix %s', async suffix => {
+		await translationService.saveConfig(c, 1, { ...config, provider: 'openai', baseUrl: 'https://relay.example' + suffix });
+		await translationService.listModels(c, 1);
+		await translationService.translate(c, 1, { content: 'Hello' });
+		expect(upstream.mock.calls.map(([url]) => url)).toEqual(['https://relay.example/v1/models', 'https://relay.example/v1/chat/completions']);
+	});
+
+	it('retries without structured output for incompatible gateways', async () => {
+		upstream.mockResolvedValueOnce(Response.json({}, { status: 400 }));
+		const result = await translationService.translate(c, 1, { content: 'test' });
+		expect(result.text).toBe('TEST');
+		expect(upstream.mock.calls.map(([, opts]) => JSON.parse(opts.body).response_format)).toEqual([{ type: 'json_object' }, undefined]);
+	});
+
+	it('rejects truncated and explicitly refused output', async () => {
+		upstream.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: 'length', message: { content: 'Partial' } }] }));
+		await expect(translationService.translate(c, 1, { content: 'Hello' })).rejects.toThrow('truncated');
+		upstream.mockResolvedValueOnce(Response.json({ choices: [{ message: { refusal: 'Unsupported content' } }] }));
+		await expect(translationService.translate(c, 1, { content: 'Hello' })).rejects.toThrow();
+	});
+
+	it('reports deleted key groups safely for both endpoints', async () => {
+		upstream.mockImplementation(async () => Response.json({ code: 'GROUP_DELETED', message: 'private provider detail' }, { status: 403 }));
+		await expect(translationService.listModels(c, 1)).rejects.toThrow('deleted group');
+		await expect(translationService.translate(c, 1, { content: 'Hello' })).rejects.toThrow('deleted group');
 	});
 });

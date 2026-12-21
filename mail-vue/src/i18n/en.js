@@ -442,6 +442,8 @@ const en = {
     translationNotConfigured: 'Translation provider is not configured',
     translationKeySaved: 'API Key saved. Leave blank to keep the current key',
     translationKeyChanged: 'Enter the API key again after changing the provider or API URL.',
+    saveFailMsg: 'Save failed. Please try again.',
+    translationDraftChanged: 'The draft has changed. Translate it again before applying.',
     translationKeyHint: 'The key is encrypted and stored in the Worker. It is never returned to the browser.',
     configure: 'Configure'
 }

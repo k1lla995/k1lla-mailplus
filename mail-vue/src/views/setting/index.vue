@@ -163,6 +163,7 @@ import {useI18n} from "vue-i18n";
 import {useSettingStore} from "@/store/setting.js";
 import {Icon} from '@iconify/vue'
 import {translationConfig, translationModels as fetchTranslationModels, translationSaveConfig} from '@/request/translation.js'
+import {translationLanguages} from '@/utils/translation-session.js'
 
 const { t } = useI18n()
 const accountStore = useAccountStore()
@@ -180,7 +181,6 @@ const translationSettingsShow = ref(false)
 const translationLoading = ref(false)
 const modelsLoading = ref(false)
 const translationModelOptions = ref([])
-const translationLanguages = ['Chinese', 'English', 'Japanese', 'Korean', 'Spanish', 'French', 'German']
 const translationProviders = [
   { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: '' },
   { value: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: '' },

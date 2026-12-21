@@ -170,7 +170,7 @@ const loginService = {
 			throw new BizError(t('notExistRegKey'));
 		}
 		if (regKeyRow.count <= 0) {
-			throw new BizError(t('noRegKeyCount'));
+			throw new BizError(t('noRegKeyTotal'));
 		}
 		if (toUtc(regKeyRow.expireTime).tz('Asia/Shanghai').startOf('day').isBefore(toUtc().tz('Asia/Shanghai').startOf('day'))) {
 			throw new BizError(t('regKeyExpire'));

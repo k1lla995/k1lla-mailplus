@@ -122,7 +122,7 @@
       <el-empty v-else-if="!translationLoading" :description="t('translationNoResult')" :image-size="96"/>
       <template #footer>
         <el-button @click="translationShow = false">{{ t('cancel') }}</el-button>
-        <el-button type="primary" :disabled="!translationResult" @click="applyTranslation">{{ t('applyTranslation') }}</el-button>
+        <el-button type="primary" :disabled="translationLoading || !translationResult" @click="applyTranslation">{{ t('applyTranslation') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -148,6 +148,8 @@ import {useI18n} from "vue-i18n";
 import {ElMessageBox} from "element-plus";
 import {contactList, recentRecipientList} from "@/request/contact.js";
 import {translationConfig, translationTranslate} from '@/request/translation.js'
+import {translationLanguages, useTranslationSession} from '@/utils/translation-session.js'
+import {appendTranslation, originalContent, sameDraft} from '@/utils/translation-draft.js'
 import {sanitizeEmailHtml} from '@/utils/sanitize-html.js'
 
 defineExpose({
@@ -197,13 +199,15 @@ const form = reactive({
 
 const selectRecipientList = ref([])
 const recentRecipients = ref([])
-const translationShow = ref(false)
-const translationLoading = ref(false)
-const translationResult = ref(null)
-const translationTargetLanguage = ref('Chinese')
+const {
+  visible: translationShow, loading: translationLoading, result: translationResult,
+  targetLanguage: translationTargetLanguage, open: startTranslation, translate: translateCompose
+} = useTranslationSession(
+  translationConfig, translationTranslate,
+  (error, key) => ElMessage({ message: error?.message || t(key), type: 'error', plain: true })
+)
+let translationDraft
 const translationMode = ref('append')
-const translationLanguages = ['Chinese', 'English', 'Japanese', 'Korean', 'Spanish', 'French', 'German']
-const translationAppendMarker = '<!-- mailplus-translation -->'
 const translationPreviewHtml = computed(() => sanitizeEmailHtml(translationResult.value?.html || ''))
 
 async function openContacts() {
@@ -454,6 +458,7 @@ async function sendEmail() {
 }
 
 function resetForm() {
+  translationShow.value = false
   form.receiveEmail = []
   form.subject = ''
   form.content = ''
@@ -567,6 +572,7 @@ function open() {
 }
 
 function openDraft(draft) {
+  translationShow.value = false
   Object.assign(form, {...draft})
   defValue.value = ''
   setTimeout(() => defValue.value = form.content)
@@ -575,7 +581,7 @@ function openDraft(draft) {
 }
 
 const handleKeyDown = (event) => {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !translationShow.value) {
     close()
   }
 };
@@ -649,48 +655,31 @@ function close() {
 
 }
 
-async function openTranslation() {
-  const content = editor.value.getContent?.() || form.content
-  if (!content) {
+function currentDraft() {
+  return {
+    subject: form.subject, draftId: form.draftId, emailId: form.emailId,
+    content: editor.value.getContent?.() ?? form.content
+  }
+}
+
+function openTranslation() {
+  const draft = currentDraft()
+  const content = originalContent(draft.content)
+  if (!content.trim()) {
     ElMessage({ message: t('emptyContentMsg'), type: 'error', plain: true })
     return
   }
-
-  translationResult.value = null
+  translationDraft = draft
   translationMode.value = 'append'
-  translationShow.value = true
-  try {
-    const config = await translationConfig()
-    translationTargetLanguage.value = config.defaultTargetLanguage || 'Chinese'
-  } catch (error) {
-    ElMessage({ message: error?.message || t('translationNotConfigured'), type: 'error', plain: true })
-    return
-  }
-  translateCompose()
-}
-
-async function translateCompose() {
-  const content = stripAppendedTranslation(editor.value.getContent?.() || form.content)
-  if (!content || translationLoading.value) return
-
-  translationLoading.value = true
-  try {
-    translationResult.value = await translationTranslate({
-      subject: form.subject,
-      content,
-      targetLanguage: translationTargetLanguage.value
-    })
-  } catch (error) {
-    ElMessage({ message: error?.message || t('translationFailed'), type: 'error', plain: true })
-  } finally {
-    translationLoading.value = false
-  }
+  return startTranslation({ subject: draft.subject, content })
 }
 
 async function applyTranslation() {
-  if (!translationResult.value) return
-
-  if (translationMode.value === 'replace') {
+  const translation = translationResult.value
+  const draft = translationDraft
+  if (!translation || translationLoading.value) return
+  const replace = translationMode.value === 'replace'
+  if (replace) {
     try {
       await ElMessageBox.confirm(t('translationReplaceConfirm'), {
         confirmButtonText: t('confirm'),
@@ -702,16 +691,16 @@ async function applyTranslation() {
     }
   }
 
-  const original = stripAppendedTranslation(editor.value.getContent?.() || form.content)
-  const translatedHtml = translationResult.value.html || textToHtml(translationResult.value.text)
-  const nextContent = translationMode.value === 'replace'
-    ? translatedHtml
-    : `${original}${translationAppendMarker}<hr><div><strong>${escapeHtml(t('translatedContent'))}</strong></div>${translatedHtml}`
-
-  if (translationMode.value === 'replace' && translationResult.value.subject) {
-    form.subject = translationResult.value.subject
+  if (!translationShow.value || translation !== translationResult.value || draft !== translationDraft) return
+  if (!sameDraft(draft, currentDraft())) {
+    translationShow.value = false
+    ElMessage({ message: t('translationDraftChanged'), type: 'warning', plain: true })
+    return
   }
-
+  const translatedHtml = translation.html || textToHtml(translation.text)
+  const nextContent = replace ? translatedHtml
+    : appendTranslation(draft.content, escapeHtml(t('translatedContent')), translatedHtml)
+  if (replace && translation.subject) form.subject = translation.subject
   editor.value.setContent(nextContent)
   translationShow.value = false
 }
@@ -722,10 +711,6 @@ function escapeHtml(value) {
 
 function textToHtml(value) {
   return `<div style="white-space: pre-wrap;word-break: break-word">${escapeHtml(value)}</div>`
-}
-
-function stripAppendedTranslation(value) {
-  return String(value || '').replace(new RegExp(`${translationAppendMarker}[\\s\\S]*$`), '').trim()
 }
 
 </script>

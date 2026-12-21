@@ -2,12 +2,14 @@ import BizError from '../error/biz-error';
 import emailUtils from '../utils/email-utils';
 import { parseHTML } from 'linkedom';
 
-const MAX_SOURCE_LENGTH = 16000;
+const MAX_TRANSLATION_CHUNKS = 32;
+const MAX_PARALLEL_REQUESTS = 4;
+const MAX_SEGMENTS_PER_CHUNK = 100;
 const TRANSLATION_CHUNK_LENGTH = 4000;
 const TRANSLATION_REQUEST_TIMEOUT_MS = 110_000;
 const DEFAULT_TARGET_LANGUAGE = 'Chinese';
 const HTML_CONTENT_PATTERN = /<\/?(?:html|head|body|div|span|p|br|hr|table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col|a|img|blockquote|style|pre|section|article|main|header|footer|ul|ol|li|dl|dt|dd|h[1-6]|strong|em|b|i|u|s|del|ins|small|big|sub|sup|font|center|figure|figcaption|button)\b/i;
-const NON_TRANSLATABLE_TAGS = new Set(['script', 'style', 'title', 'noscript', 'template', 'svg', 'math']);
+const NON_TRANSLATABLE_TAGS = new Set(['head', 'script', 'style', 'title', 'noscript', 'template', 'svg', 'math']);
 
 const PROVIDERS = {
 	openai: { baseUrl: 'https://api.openai.com/v1', model: '', protocol: 'openai', responseFormats: ['json_schema', 'json_object'], maxOutputTokens: 16384 },
@@ -144,17 +146,18 @@ function isHiddenElement(element) {
 
 function prepareHtmlSource(content) {
 	const raw = typeof content === 'string' ? content : String(content || '');
-	const isDocument = /<!doctype\s+html|<\/?(?:html|head|body)\b/i.test(raw);
-	const wrappedContent = isDocument ? raw : `<!DOCTYPE html><html><body>${raw}</body></html>`;
+	// linkedom does not synthesize a body around existing children like a browser.
+	const isDocument = /<html\b/i.test(raw);
+	const fragment = /<body\b/i.test(raw) ? raw : `<body>${raw}</body>`;
+	const wrappedContent = isDocument ? raw : `<!DOCTYPE html><html>${fragment}</html>`;
 	const { document } = parseHTML(wrappedContent);
+	const root = document.querySelector('body') || document.documentElement;
 	const segments = [];
 	const nodes = [];
-	let sourceLength = 0;
 
 	// Keep the parsed nodes locally and send only their text to the provider so
 	// model output can never replace tags, styles, links, or image attributes.
 	function visit(node, ignored = false) {
-		if (sourceLength >= MAX_SOURCE_LENGTH) return;
 		if (node.nodeType === 3) {
 			if (ignored) return;
 			const value = String(node.data || '');
@@ -164,16 +167,12 @@ function prepareHtmlSource(content) {
 			const text = withoutLeading.slice(0, withoutLeading.length - trailing.length);
 			if (!text) return;
 
-			const translatedPart = text.slice(0, MAX_SOURCE_LENGTH - sourceLength);
-			if (!translatedPart) return;
-			const segmentIds = [];
-			for (let offset = 0; offset < translatedPart.length; offset += TRANSLATION_CHUNK_LENGTH) {
-				const segment = { id: segments.length, text: translatedPart.slice(offset, offset + TRANSLATION_CHUNK_LENGTH) };
-				segments.push(segment);
-				segmentIds.push(segment.id);
+			const parts = splitText(text);
+			for (const part of parts) {
+				part.id = segments.length;
+				segments.push({ id: part.id, text: part.text });
 			}
-			nodes.push({ node, leading, trailing, remainder: text.slice(translatedPart.length), segmentIds });
-			sourceLength += translatedPart.length;
+			nodes.push({ node, leading, trailing, parts });
 			return;
 		}
 
@@ -183,27 +182,29 @@ function prepareHtmlSource(content) {
 		for (const child of node.childNodes) visit(child, nextIgnored);
 	}
 
-	visit(document.body);
-	return { document, isDocument, segments, nodes };
+	visit(root);
+	return { document, root, isDocument, segments, nodes };
 }
 
 function normalizeSource(subject, content, alternateContent = '') {
 	const candidates = [content, alternateContent]
 		.map(value => typeof value === 'string' ? value : String(value || ''))
 		.filter(value => value.trim());
-	const htmlContent = candidates.find(isHtmlContent);
-	const cleanSubject = String(subject || '').trim().slice(0, 1000);
+	const htmlContent = candidates.findLast(isHtmlContent);
+	const plainContent = candidates.find(value => !isHtmlContent(value));
+	const cleanSubject = String(subject || '').trim();
+	if (cleanSubject.length > 1000) throw new BizError('Translation subject exceeds 1000 characters.', 400);
 
 	if (htmlContent) {
 		const htmlState = prepareHtmlSource(htmlContent);
 		const text = htmlState.segments.map(segment => segment.text).join('\n');
-		if (!cleanSubject && !text) {
-			throw new BizError('There is no text to translate.', 400);
+		// Multipart mail may only contain a logo or a hidden preheader in the HTML part.
+		if (text || (cleanSubject && !plainContent)) {
+			return { subject: cleanSubject, text, segments: htmlState.segments, htmlState };
 		}
-		return { subject: cleanSubject, text, segments: htmlState.segments, htmlState };
 	}
 
-	const text = (candidates.map(textFromPlain).find(Boolean) || '').slice(0, MAX_SOURCE_LENGTH);
+	const text = textFromPlain(plainContent);
 	if (!cleanSubject && !text) {
 		throw new BizError('There is no text to translate.', 400);
 	}
@@ -219,31 +220,26 @@ export function buildTranslationResult(source, translated) {
 
 	const translatedById = new Map(translated.segments.map(segment => [segment.id, segment.text]));
 	for (const item of source.htmlState.nodes) {
-		const text = item.segmentIds.map(id => translatedById.get(id)).join('');
-		item.node.data = `${item.leading}${text}${item.remainder}${item.trailing}`;
+		const text = item.parts.map(part => part.before + translatedById.get(part.id)).join('');
+		item.node.data = `${item.leading}${text}${item.trailing}`;
 	}
 	const html = source.htmlState.isDocument
 		? source.htmlState.document.toString()
-		: source.htmlState.document.body.innerHTML;
-	return { subject: translated.subject, text: textFromHtml(html), html };
+		: source.htmlState.root.innerHTML;
+	return { subject: translated.subject, text: textFromHtml(source.htmlState.root.innerHTML), html };
 }
 
-function endpointFor(config) {
+function providerEndpoint(config, models = false) {
 	if (PROVIDERS[config.provider]?.protocol === 'anthropic') {
-		return config.baseUrl.endsWith('/v1/messages') ? config.baseUrl : `${config.baseUrl}/v1/messages`;
+		const base = config.baseUrl.replace(/\/v1(?:\/(?:messages|models))?$/, '');
+		return `${base}/v1/${models ? 'models' : 'messages'}`;
 	}
-	return config.baseUrl.endsWith('/chat/completions') ? config.baseUrl : `${config.baseUrl}/chat/completions`;
-}
-
-function modelsEndpointFor(config) {
-	if (PROVIDERS[config.provider]?.protocol === 'anthropic') {
-		if (config.baseUrl.endsWith('/v1/models')) return config.baseUrl;
-		if (config.baseUrl.endsWith('/v1')) return `${config.baseUrl}/models`;
-		return `${config.baseUrl}/v1/models`;
-	}
-	if (config.baseUrl.endsWith('/models')) return config.baseUrl;
-	if (config.baseUrl.endsWith('/chat/completions')) return `${config.baseUrl.slice(0, -'/chat/completions'.length)}/models`;
-	return `${config.baseUrl}/models`;
+	// An OpenAI relay may be supplied as just the origin. Leave explicit
+	// endpoint paths and custom gateways with unversioned routes untouched.
+	const base = config.provider === 'openai' && new URL(config.baseUrl).pathname === '/'
+		? `${config.baseUrl}/v1`
+		: config.baseUrl.replace(/\/(?:chat\/completions|models)$/, '');
+	return `${base}/${models ? 'models' : 'chat/completions'}`;
 }
 
 function parseJson(value) {
@@ -268,12 +264,9 @@ function isRefusal(value) {
 	const text = String(value || '').replace(/\s+/g, ' ').trim();
 	if (!text) return false;
 
-	// Providers use several stock refusal phrases. Treat them as invalid output
-	// so the retry/fallback chain can try another response format.
-	return /(?:很抱歉|抱歉|对不起).{0,80}(?:无法|不能|不便).{0,80}(?:响应|回答|帮助|协助|处理|完成|聊天|讨论)/i.test(text)
-		|| /(?:让我们|我们).{0,20}(?:尝试|换个|聊聊).{0,20}(?:其他|别的).{0,20}(?:主题|话题)/i.test(text)
-		|| /(?:\b(?:sorry|apolog(?:y|ize)|cannot|can't|unable to)\b).{0,100}\b(?:respond|answer|help|assist|discuss|comply|continue)\b/i.test(text)
-		|| /(?:let(?:'|’)s|we can).{0,30}\b(?:try|discuss)\b.{0,30}\b(?:another|different)\b.{0,20}\b(?:topic|subject)\b/i.test(text);
+	// Only match stock model refusals. Apologies and service denials are normal mail.
+	return /^(?:很抱歉|抱歉|对不起)[，,！! ]*(?:我(?:似乎)?)?(?:无法|不能)(?:对此(?:话题)?|就此话题|对这个请求)(?:做出|进行)?(?:响应|回答|聊天|讨论)[。！! ]*(?:让我们尝试其他主题[。！!]?)?$/i.test(text)
+		|| /^(?:i(?:'m| am) )?sorry[,! ]+(?:but )?i (?:cannot|can['’]t|am unable to) (?:respond to|answer|help with|assist with|comply with|discuss) (?:that|this)(?: request| topic)?[.! ]*(?:let['’]s try another topic[.!]?)?$/i.test(text);
 }
 
 function resemblesStructuredOutput(value) {
@@ -281,58 +274,41 @@ function resemblesStructuredOutput(value) {
 		|| /^\s*(?:```(?:json)?\s*)?["']?(?:subject|body|translated_subject|translated_body)["']?\s*:/i.test(String(value || ''));
 }
 
-function normalizeTranslatedText(value) {
-	// JSON.parse already decodes JSON escape sequences once. Keep any remaining
-	// backslashes literal because they may be part of code or a Windows path.
-	const text = String(value || '');
-
-	// Some models repeat the complete response when the source is long. Only
-	// remove an exact doubled response; repeated lines in a real email are
-	// meaningful and must be preserved.
-	const lines = text.trim().split('\n');
-	const dedupedLines = [];
-	for (const line of lines) {
-		const previous = dedupedLines.at(-1);
-		// Long adjacent lines are usually a model repetition; keep short lines
-		// untouched because lists and headers often intentionally repeat.
-		if (previous && line.trim().length >= 20 && line.trim() === previous.trim()) continue;
-		dedupedLines.push(line);
-	}
-	const result = dedupedLines.join('\n').trim();
-	const doubled = result.match(/^(.{20,})\n\1$/s);
-	if (doubled) return doubled[1].trim();
-	return result;
+function normalizeTranslatedText(value, original = '') {
+	const text = String(value || '').trim();
+	// Preserve repeated lines and intentionally duplicated source paragraphs.
+	const doubled = text.match(/^(.{20,})\n\1$/s);
+	if (doubled && !/^(.+)\n\1$/s.test(original.trim())) return doubled[1].trim();
+	return text;
 }
 
-function splitTranslationText(text, maxLength = TRANSLATION_CHUNK_LENGTH) {
-	const value = String(text || '');
-	if (value.length <= maxLength) return value ? [value] : [''];
-
-	const chunks = [];
-	let current = '';
-	const push = () => {
-		if (current) chunks.push(current);
-		current = '';
-	};
-	for (const line of value.split('\n')) {
-		const candidate = current ? `${current}\n${line}` : line;
-		if (current && candidate.length > maxLength) push();
-		if (line.length <= maxLength) {
-			current = current ? `${current}\n${line}` : line;
-			continue;
+// Keep separators outside model output so trimming a response never merges
+// words or inserts newlines in a long identifier.
+function splitText(text, limit = TRANSLATION_CHUNK_LENGTH) {
+	const parts = [];
+	let start = 0;
+	let before = '';
+	while (start < text.length) {
+		let end = Math.min(start + limit, text.length);
+		if (end < text.length) {
+			const lower = start + Math.floor(limit / 2);
+			let boundary = end;
+			while (boundary > lower && !/\s/.test(text[boundary])) boundary--;
+			if (boundary > lower) end = boundary;
+			if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+			while (end > start && /\s/.test(text[end - 1])) end--;
 		}
-		for (let offset = 0; offset < line.length; offset += maxLength) {
-			const part = line.slice(offset, offset + maxLength);
-			if (part.length === maxLength) chunks.push(part);
-			else current = part;
-		}
+		parts.push({ before, text: text.slice(start, end) });
+		start = end;
+		while (start < text.length && /\s/.test(text[start])) start++;
+		before = text.slice(end, start);
 	}
-	push();
-	return chunks.filter(Boolean);
+	return parts;
 }
 
 export function splitTranslationChunks(text, maxLength = TRANSLATION_CHUNK_LENGTH) {
-	return splitTranslationText(text, maxLength);
+	if (!Number.isSafeInteger(maxLength) || maxLength < 2) throw new RangeError('Invalid chunk length');
+	return splitText(String(text || '').trim(), maxLength).map(part => part.text);
 }
 
 function segmentTranslation(candidate, source, fallbackSubject) {
@@ -353,8 +329,8 @@ function segmentTranslation(candidate, source, fallbackSubject) {
 	for (const item of items) {
 		if (!item || typeof item !== 'object' || !Number.isSafeInteger(Number(item.id)) || typeof item.text !== 'string') return null;
 		const id = Number(item.id);
-		const text = normalizeTranslatedText(item.text);
 		const sourceSegment = sourceById.get(id);
+		const text = normalizeTranslatedText(item.text, sourceSegment?.text);
 		if (!sourceSegment || (sourceSegment.text && !text) || translatedById.has(id) || isRefusal(text)) return null;
 		translatedById.set(id, text);
 	}
@@ -377,7 +353,8 @@ export function parseTranslation(value, source) {
 	const candidates = [parsed];
 	for (const key of ['translation', 'translated', 'result', 'data', 'output', 'parsed']) {
 		if (parsed && typeof parsed === 'object' && parsed[key] != null) {
-			candidates.push(parseJson(parsed[key]));
+			const nested = parseJson(parsed[key]);
+			if (nested && typeof nested === 'object') candidates.unshift(nested);
 		}
 	}
 	if (Array.isArray(source.segments)) {
@@ -397,7 +374,7 @@ export function parseTranslation(value, source) {
 		const translatedValue = ['body', 'text', 'translated_body', 'translatedBody', 'content', 'translation']
 			.map(key => candidate[key])
 			.find(item => typeof item === 'string');
-		const translatedText = typeof translatedValue === 'string' ? normalizeTranslatedText(translatedValue) : translatedValue;
+		const translatedText = typeof translatedValue === 'string' ? normalizeTranslatedText(translatedValue, source.text) : translatedValue;
 		if (typeof translatedText !== 'string' || (source.text && !translatedText.trim()) || isRefusal(translatedText)) continue;
 		const subject = ['subject', 'translated_subject', 'translatedSubject']
 			.map(key => candidate[key])
@@ -408,7 +385,7 @@ export function parseTranslation(value, source) {
 	// Some gateways ignore JSON mode and return the translated body as plain text.
 	const plainText = typeof value === 'string' ? value.trim().replace(/^```(?:text)?\s*/i, '').replace(/\s*```$/, '') : '';
 	if (!parsed && plainText && !resemblesStructuredOutput(plainText) && !isRefusal(plainText)) {
-		return { subject: source.subject, text: normalizeTranslatedText(plainText) };
+		return { subject: source.subject, text: normalizeTranslatedText(plainText, source.text) };
 	}
 	return null;
 }
@@ -422,7 +399,7 @@ function providerContent(data, protocol) {
 
 	const message = data.choices?.[0]?.message;
 	if (message?.parsed) return message.parsed;
-	if (message?.refusal) return message.refusal;
+	if (message?.refusal) return null;
 	if (Array.isArray(message?.content)) {
 		return message.content.map(item => typeof item === 'string' ? item : item?.text || item?.value || '').join('');
 	}
@@ -431,17 +408,20 @@ function providerContent(data, protocol) {
 }
 
 function providerError(status, body) {
+	if (status === 403 && body?.code === 'GROUP_DELETED') {
+		return new BizError('The translation API key belongs to a deleted group. Select an active group or replace the key.', 400);
+	}
 	// Do not echo arbitrary provider response text: it may contain credentials or upstream internals.
 	return new BizError(`Translation provider request failed (${status}).`, 502);
 }
 
-function modelsProviderError(status, usedApiKey) {
+function modelsProviderError(status, usedApiKey, data) {
 	if (status === 401) {
 		throw new BizError(usedApiKey
 			? 'Translation provider rejected the API key for this Base URL (401).'
 			: 'Translation provider requires an API key to load models. Enter the key for this Base URL and reload.', 400);
 	}
-	throw providerError(status, {});
+	throw providerError(status, data);
 }
 
 function translationInstruction(targetLanguage, retry = false, segmentMode = false) {
@@ -468,7 +448,7 @@ function translationInput(source, retry = false) {
 
 function outputTokenLimit(config, source) {
 	const maxTokens = PROVIDERS[config.provider]?.maxOutputTokens || 8192;
-	return Math.min(maxTokens, Math.max(1024, Math.ceil(source.text.length * 0.85) + 1024));
+	return Math.min(maxTokens, Math.max(1024, Math.ceil(source.text.length * 1.2) + (source.segments?.length || 0) * 14 + 1024));
 }
 
 function translationSchema(source) {
@@ -523,53 +503,56 @@ export function responseFormats(config) {
 	return [...(PROVIDERS[config.provider]?.responseFormats || ['json_object']), null];
 }
 
-async function requestTranslation(config, apiKey, source, targetLanguage, retry = false, formatIndex = 0, chunked = false) {
-	if (Array.isArray(source.segments) && !chunked && source.text.length > TRANSLATION_CHUNK_LENGTH) {
-		const chunks = [];
-		let current = [];
-		let currentLength = 0;
-		for (const segment of source.segments) {
-			const separatorLength = current.length ? 1 : 0;
-			if (current.length && currentLength + separatorLength + segment.text.length > TRANSLATION_CHUNK_LENGTH) {
-				chunks.push(current);
-				current = [];
-				currentLength = 0;
-			}
-			current.push(segment);
-			currentLength += (current.length > 1 ? 1 : 0) + segment.text.length;
+function translationBatches(source) {
+	const { subject, segments, text } = source;
+	if (!segments) {
+		if (!text) return [{ subject, text, before: '' }];
+		return splitText(text).map(part => ({ subject, ...part }));
+	}
+	const batches = [];
+	let current = { subject, segments: [], text: '' };
+	for (const segment of segments) {
+		if (current.segments.length >= MAX_SEGMENTS_PER_CHUNK
+			|| (current.segments.length && current.text.length + 1 + segment.text.length > TRANSLATION_CHUNK_LENGTH)) {
+			batches.push(current);
+			current = { subject, segments: [], text: '' };
 		}
-		if (current.length) chunks.push(current);
-
-		const translatedChunks = await Promise.all(chunks.map(segments => requestTranslation(
-			config,
-			apiKey,
-			{ ...source, text: segments.map(segment => segment.text).join('\n'), segments },
-			targetLanguage,
-			false,
-			0,
-			true
-		)));
-		const segments = translatedChunks.flatMap(chunk => chunk.segments);
-		return {
-			subject: translatedChunks.length ? translatedChunks[0].subject : source.subject,
-			text: segments.map(segment => segment.text).join('\n'),
-			segments
-		};
+		current.text += (current.segments.length ? '\n' : '') + segment.text;
+		current.segments.push(segment);
 	}
-	if (!retry && !chunked && source.text.length > TRANSLATION_CHUNK_LENGTH) {
-		const chunks = splitTranslationText(source.text);
-		const translatedChunks = await Promise.all(chunks.map(chunk => requestTranslation(
-				config,
-				apiKey,
-				{ subject: source.subject, text: chunk },
-				targetLanguage,
-				false,
-				0,
-				true
-			)));
-		return { subject: translatedChunks.length ? translatedChunks[0].subject : source.subject, text: normalizeTranslatedText(translatedChunks.map(item => item.text).join('\n')) };
+	batches.push(current);
+	return batches;
+}
+
+async function requestTranslation(config, apiKey, source, targetLanguage) {
+	const batches = translationBatches(source);
+	if (batches.length > MAX_TRANSLATION_CHUNKS) {
+		throw new BizError('Email is too long to translate at once. Split it into smaller parts.', 400);
 	}
 
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), TRANSLATION_REQUEST_TIMEOUT_MS);
+	const results = [];
+	let next = 0;
+	async function translateNext() {
+		while (!controller.signal.aborted && next < batches.length) {
+			const index = next++;
+			results[index] = await requestBatch(config, apiKey, batches[index], targetLanguage, controller.signal);
+		}
+	}
+	try {
+		await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_REQUESTS, batches.length) }, translateNext));
+		if (controller.signal.aborted) throw new BizError('Translation timed out.', 504);
+		const subject = results[0].subject;
+		if (source.segments) return { subject, segments: results.flatMap(result => result.segments) };
+		return { subject, text: results.map((result, index) => batches[index].before + result.text).join('') };
+	} finally {
+		clearTimeout(timeout);
+		controller.abort();
+	}
+}
+
+async function requestBatch(config, apiKey, source, targetLanguage, signal, retry = false, formatIndex = 0) {
 	const instruction = translationInstruction(targetLanguage, retry, Array.isArray(source.segments));
 	const protocol = PROVIDERS[config.provider]?.protocol || 'openai';
 	const formats = responseFormats(config);
@@ -605,40 +588,37 @@ async function requestTranslation(config, apiKey, source, targetLanguage, retry 
 		}
 	}
 
-	let response;
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), TRANSLATION_REQUEST_TIMEOUT_MS);
+	let response, data;
 	try {
-		response = await fetch(endpointFor(config), { method: 'POST', headers, redirect: 'error', body: JSON.stringify(body), signal: controller.signal });
+		response = await fetch(providerEndpoint(config), { method: 'POST', headers, redirect: 'error', body: JSON.stringify(body), signal });
+		data = await response.json().catch(() => ({}));
 	} catch {
-		if (controller.signal.aborted) {
-			throw new BizError('Translation provider did not respond within 110 seconds.', 504);
-		}
+		if (signal.aborted) throw new BizError('Translation provider did not respond within 110 seconds.', 504);
 		throw new BizError('Translation provider connection failed. Verify the API Base URL and network access.', 502);
-	} finally {
-		clearTimeout(timeout);
 	}
-	const data = await response.json().catch(() => ({}));
 	if (!response.ok) {
 		// A few OpenAI-compatible gateways reject response_format even though
 		// they otherwise implement the Chat Completions request shape.
 		if ([400, 404, 422].includes(response.status) && formatIndex < formats.length - 1) {
-			return requestTranslation(config, apiKey, source, targetLanguage, retry, formatIndex + 1);
+			return requestBatch(config, apiKey, source, targetLanguage, signal, retry, formatIndex + 1);
 		}
 		throw providerError(response.status, data);
 	}
 
+	if (data?.choices?.[0]?.finish_reason === 'length' || data?.stop_reason === 'max_tokens') {
+		throw new BizError('Translation provider truncated the response. Select a model with a higher output limit.', 502);
+	}
 	const content = providerContent(data, protocol);
 	if (!content) throw new BizError('Translation provider returned an empty response.', 502);
 	const translated = parseTranslation(content, source);
 	if (translated) return translated;
 	if (!retry) {
 		if (formatIndex < formats.length - 1) {
-			return requestTranslation(config, apiKey, source, targetLanguage, false, formatIndex + 1);
+			return requestBatch(config, apiKey, source, targetLanguage, signal, false, formatIndex + 1);
 		}
-		return requestTranslation(config, apiKey, source, targetLanguage, true, formats.length - 1);
+		return requestBatch(config, apiKey, source, targetLanguage, signal, true, formats.length - 1);
 	}
-	if (formatIndex < formats.length - 1) return requestTranslation(config, apiKey, source, targetLanguage, true, formatIndex + 1);
+	if (formatIndex < formats.length - 1) return requestBatch(config, apiKey, source, targetLanguage, signal, true, formatIndex + 1);
 	throw new BizError('Translation provider did not return a valid email translation. Use a supported Chat Completions model and try again.', 502);
 }
 
@@ -686,11 +666,11 @@ const translationService = {
 			? { 'content-type': 'application/json', ...(apiKey ? { 'x-api-key': apiKey } : {}), 'anthropic-version': '2023-06-01' }
 			: { accept: 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) };
 		let response;
-		try { response = await fetch(modelsEndpointFor(config), { method: 'GET', headers, redirect: 'error' }); } catch {
+		try { response = await fetch(providerEndpoint(config, true), { method: 'GET', headers, redirect: 'error' }); } catch {
 			throw new BizError('Translation provider model list could not be reached.', 502);
 		}
 		const data = await response.json().catch(() => ({}));
-		if (!response.ok) modelsProviderError(response.status, Boolean(apiKey));
+		if (!response.ok) modelsProviderError(response.status, Boolean(apiKey), data);
 		const items = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
 		const models = items.map(item => typeof item === 'string' ? item : item?.id || item?.name)
 			.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim())

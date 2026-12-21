@@ -1,4 +1,5 @@
 const zh = {
+	notExist: '该记录不存在',
 	IncorrectPwd: '密码输入错误',
 	addAccountDisabled: '添加邮箱功能已关闭',
 	regDisabled: '注册功能已关闭',

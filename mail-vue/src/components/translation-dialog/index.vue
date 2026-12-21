@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" :title="t('translateEmail')" width="min(720px, calc(100% - 32px))" @close="reset">
+  <el-dialog v-model="visible" :title="t('translateEmail')" width="min(720px, calc(100% - 32px))">
     <div class="translation-controls">
       <el-select v-model="targetLanguage" filterable allow-create default-first-option :placeholder="t('targetLanguage')">
         <el-option v-for="language in languages" :key="language" :label="language" :value="language"/>
@@ -21,68 +21,32 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useI18n } from 'vue-i18n';
 import { translationConfig, translationTranslate } from '@/request/translation.js';
 import { ElMessage } from 'element-plus';
 import { resolveInlineImages } from '@/request/attachment.js';
 import { sanitizeEmailHtml } from '@/utils/sanitize-html.js';
+import { translationLanguages as languages, useTranslationSession } from '@/utils/translation-session.js';
 
 defineExpose({ openEmail });
 
 const { t } = useI18n();
-const visible = ref(false);
-const loading = ref(false);
-const emailId = ref(null);
-const targetLanguage = ref('Chinese');
-const result = ref(null);
-const languages = ['Chinese', 'English', 'Japanese', 'Korean', 'Spanish', 'French', 'German'];
+const { visible, loading, result, targetLanguage, open, translate } = useTranslationSession(
+  translationConfig,
+  async (payload, signal) => {
+    const translation = await translationTranslate(payload, signal);
+    if (signal.aborted) return;
+    const html = await resolveInlineImages(translation.html, payload.emailId);
+    return { ...translation, html };
+  },
+  (error, key) => ElMessage({ message: error?.message || t(key), type: 'error', plain: true })
+);
 const translationPreviewHtml = computed(() => sanitizeEmailHtml(result.value?.html || ''));
-let sessionId = 0;
 
-async function openEmail(email) {
-  const currentSessionId = ++sessionId;
-  emailId.value = email?.emailId;
-  result.value = null;
-  loading.value = false;
-  visible.value = true;
-  try {
-    const config = await translationConfig();
-    if (currentSessionId !== sessionId) return;
-    targetLanguage.value = config.defaultTargetLanguage || 'Chinese';
-  } catch (error) {
-    if (currentSessionId !== sessionId) return;
-    ElMessage({ message: error?.message || t('translationNotConfigured'), type: 'error', plain: true });
-    return;
-  }
-  translate();
-}
-
-async function translate() {
-  if (!emailId.value || loading.value) return;
-  const currentSessionId = sessionId;
-  const requestEmailId = emailId.value;
-  const requestTargetLanguage = targetLanguage.value;
-  loading.value = true;
-  try {
-    const translation = await translationTranslate({ emailId: requestEmailId, targetLanguage: requestTargetLanguage });
-    if (currentSessionId !== sessionId) return;
-    const html = await resolveInlineImages(translation.html, requestEmailId);
-    if (currentSessionId === sessionId) result.value = { ...translation, html };
-  } catch (error) {
-    if (currentSessionId !== sessionId) return;
-    ElMessage({ message: error?.message || t('translationFailed'), type: 'error', plain: true });
-  } finally {
-    if (currentSessionId === sessionId) loading.value = false;
-  }
-}
-
-function reset() {
-  sessionId += 1;
-  loading.value = false;
-  result.value = null;
-  emailId.value = null;
+function openEmail(email) {
+  if (email?.emailId) return open({ emailId: email.emailId });
 }
 </script>
 
