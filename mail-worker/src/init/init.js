@@ -73,9 +73,24 @@ const dbInit = {
 		await this.v4_1DB(c);
 		await this.v4_2DB(c);
 		await this.v4_3DB(c);
+		await this.v4_4DB(c);
 		await c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_attachment_email_key ON attachments(email_id, key)').run();
 		await ensureSessionSchema(c.env.db);
 		await settingService.refresh(c);
+	},
+
+	async v4_4DB(c) {
+		await runMigrationStatement(c, 'ALTER TABLE user ADD COLUMN send_count_epoch INTEGER NOT NULL DEFAULT 0;');
+		// 只处理旧版本永久删除后失去所属用户的私有记录，保留已注销、仍可恢复的用户数据。
+		const privateTables = ['star', 'contact', 'translation_config', 'telegram_binding', 'user_telegram'];
+		await c.env.db.batch([
+			...privateTables.map(table => c.env.db.prepare(
+				`DELETE FROM ${table} WHERE user_id > 0 AND user_id NOT IN (SELECT user_id FROM user)`
+			)),
+			c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_attachment_key ON attachments(key)'),
+			c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_star_email ON star(email_id)'),
+			c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_email_deleted_time ON email(is_del, delete_time)')
+		]);
 	},
 
 	async v4_3DB(c) {

@@ -2,11 +2,12 @@ import BizError from '../error/biz-error';
 import accountService from './account-service';
 import orm from '../entity/orm';
 import user from '../entity/user';
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
 import { emailConst, isDel, roleConst, userConst } from '../const/entity-const';
 import KvConst from '../const/kv-const';
 import cryptoUtils from '../utils/crypto-utils';
 import emailService from './email-service';
+import attService from './att-service';
 import dayjs from 'dayjs';
 import permService from './perm-service';
 import roleService from './role-service';
@@ -194,12 +195,24 @@ const userService = {
 	},
 
 	async physicsDelete(c, params) {
-		let { userIds } = params;
-		userIds = userIds.split(',').map(Number);
+		const userIds = [...new Set(params.userIds.split(',').map(Number))];
 		await Promise.all(userIds.map(userId => accessControlService.assertCanManageUser(c, userId)));
 		await Promise.all(userIds.map(userId => c.env.kv.delete(KvConst.AUTH_INFO + userId)));
-		await accountService.physicsDeleteByUserIds(c, userIds);
-		await orm(c).delete(user).where(inArray(user.userId, userIds)).run();
+
+		// 先完成全部权限检查，再在一个 D1 事务内清理用户数据。会话由外键级联删除。
+		const db = c.env.db;
+		const ids = JSON.stringify(userIds);
+		const scope = 'user_id IN (SELECT value FROM json_each(?))';
+		const tables = ['star', 'contact', 'translation_config', 'telegram_binding', 'user_telegram', 'email', 'account'];
+		const [attachments] = await db.batch([
+			db.prepare(`DELETE FROM attachments WHERE ${scope} RETURNING key`).bind(ids),
+			...tables.map(table => db.prepare(`DELETE FROM ${table} WHERE ${scope}`).bind(ids)),
+			// 角色和注册码可被其他用户使用，只解除创建者关联。
+			db.prepare(`UPDATE role SET user_id = NULL WHERE ${scope}`).bind(ids),
+			db.prepare(`UPDATE reg_key SET user_id = 0 WHERE ${scope}`).bind(ids),
+			db.prepare(`DELETE FROM user WHERE ${scope}`).bind(ids)
+		]);
+		await attService.deleteUnusedObjects(c, attachments.results);
 	},
 
 	async list(c, params) {
@@ -387,12 +400,30 @@ const userService = {
 
 	},
 
-	async incrUserSendCount(c, quantity, userId) {
-		await orm(c).update(user).set({
-			sendCount: sql`${user.sendCount}
-	  +
-	  ${quantity}`
-		}).where(eq(user.userId, userId)).run();
+	async reserveSendQuota(c, userId, role, quantity) {
+		const { sendType, sendCount: limit } = role;
+		if (!limit || ![roleConst.sendType.DAY, roleConst.sendType.COUNT].includes(sendType)) return null;
+
+		const reserved = await c.env.db.prepare(`UPDATE user SET send_count = send_count + ?
+			WHERE user_id = ? AND type = ? AND is_del = 0 AND status = 0 AND send_count + ? <= ?
+			RETURNING send_count_epoch AS epoch`).bind(quantity, userId, role.roleId, quantity, limit).first();
+		if (reserved) return reserved.epoch;
+
+		const current = await this.selectById(c, userId);
+		if (!current || current.type !== role.roleId || current.status !== userConst.status.NORMAL) {
+			throw new BizError(t('unauthorized'), 403);
+		}
+		const exhausted = current.sendCount >= limit;
+		if (sendType === roleConst.sendType.DAY) {
+			throw new BizError(t(exhausted ? 'daySendLimit' : 'daySendLack'), 403);
+		}
+		throw new BizError(t(exhausted ? 'totalSendLimit' : 'totalSendLack'), 403);
+	},
+
+	async refundSendQuota(c, userId, epoch, quantity) {
+		// 避免跨日或管理员重置前的失败请求退掉新周期的额度。
+		await c.env.db.prepare(`UPDATE user SET send_count = MAX(0, send_count - ?)
+			WHERE user_id = ? AND send_count_epoch = ?`).bind(quantity, userId, epoch).run();
 	},
 
 	async updateAllUserType(c, type, curType) {
@@ -444,11 +475,14 @@ const userService = {
 	async resetDaySendCount(c) {
 		const roleList = await roleService.selectByIdsAndSendType(c, 'email:send', roleConst.sendType.DAY);
 		const roleIds = roleList.map(action => action.roleId);
-		await orm(c).update(user).set({ sendCount: 0 }).where(inArray(user.type, roleIds)).run();
+		if (!roleIds.length) return;
+		await c.env.db.prepare(`UPDATE user SET send_count = 0, send_count_epoch = send_count_epoch + 1
+			WHERE type IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(roleIds)).run();
 	},
 
 	async resetSendCount(c, params) {
-		await orm(c).update(user).set({ sendCount: 0 }).where(eq(user.userId, params.userId)).run();
+		await c.env.db.prepare(`UPDATE user SET send_count = 0, send_count_epoch = send_count_epoch + 1
+			WHERE user_id = ?`).bind(params.userId).run();
 	},
 
 	async restore(c, params) {
@@ -462,8 +496,8 @@ const userService = {
 		const userRow = await this.selectById(c, userId);
 		await accountService.restoreByEmail(c, userRow.email);
 
-		if (type) {
-			await emailService.restoreByUserId(c, userId);
+		// 注销不改变邮件状态，恢复用户时也保留原有回收站记录。
+		if (Number(type) === 1) {
 			await accountService.restoreByUserId(c, userId);
 		}
 

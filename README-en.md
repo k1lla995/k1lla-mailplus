@@ -505,13 +505,15 @@ Commit the generated `mail-worker/src/const/disposable-domains.js`, then build a
 
 ### Upgrade note
 
-This feature adds the Trash reason database field. For an existing installation, deploy the new Worker and then visit the initialization URL once to apply migrations:
+After deploying the Worker, visit the initialization URL once before resuming outgoing mail. The migration preserves existing send counts and adds a quota reset marker and indexes for mail cleanup.
 
 ```bash
 https://your-project-domain/api/init/your-jwt-secret
 ```
 
-Existing Trash emails are labeled **Recently deleted**. New emails entering Trash record their actual matching reason. The initialization URL contains a secret; do not retain, share, or publish it after use.
+The migration removes leftover stars, contacts, translation settings, Telegram settings and binding codes for permanently deleted users. Recoverable users keep their data. Restoring a user preserves the deletion time and reason for each message in Trash.
+
+Opening Trash or running the scheduled task removes expired messages in batches of 500, up to 2,500 per run. The next run continues any remaining cleanup. The initialization URL contains a secret. Keep it private and avoid saving it.
 
 ## Screenshots
 

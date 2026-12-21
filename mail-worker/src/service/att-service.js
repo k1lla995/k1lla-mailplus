@@ -184,14 +184,6 @@ const attService = {
 
 	},
 
-	async removeByUserIds(c, userIds) {
-		await this.removeAttByField(c, 'user_id', userIds);
-	},
-
-	async removeByEmailIds(c, emailIds) {
-		await this.removeAttByField(c, 'email_id', emailIds);
-	},
-
 	selectByEmailIds(c, emailIds) {
 		return orm(c).select().from(att).where(
 			and(
@@ -201,54 +193,16 @@ const attService = {
 			.all();
 	},
 
-	async removeAttByField(c, fieldName, fieldValues) {
-
-		const sqlList = [];
-
-		fieldValues.forEach(value => {
-
-			sqlList.push(
-
-				c.env.db.prepare(
-					`SELECT a.key, a.att_id
-						FROM attachments a
-							   JOIN (SELECT key
-									 FROM attachments
-									 GROUP BY key
-									 HAVING COUNT (*) = 1) t
-									ON a.key = t.key
-						WHERE a.${fieldName} = ?;`
-					).bind(value)
-			)
-
-			sqlList.push(c.env.db.prepare(`DELETE FROM attachments WHERE ${fieldName} = ?`).bind(value))
-
-		});
-
-		const attListResult = await c.env.db.batch(sqlList);
-
-		const delKeyList = attListResult.flatMap(r => r.results ? r.results.map(row => row.key) : []);
-
-		if (delKeyList.length > 0) {
-			await this.batchDelete(c, delKeyList);
+	async deleteUnusedObjects(c, deletedAttachments) {
+		// 站内转发、重复上传可能共用对象。删除数据库引用后，仅清理已无引用的 key。
+		const keys = [...new Set(deletedAttachments.map(row => row.key))];
+		for (let i = 0; i < keys.length; i += 1000) {
+			const batch = keys.slice(i, i + 1000);
+			const { results } = await c.env.db.prepare(`SELECT value AS key FROM json_each(?)
+				WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.key = json_each.value)`)
+				.bind(JSON.stringify(batch)).all();
+			if (results.length) await r2Service.delete(c, results.map(row => row.key));
 		}
-
-	},
-
-	async batchDelete(c, keys) {
-		if (!keys.length) return;
-
-		const BATCH_SIZE = 1000;
-
-		for (let i = 0; i < keys.length; i += BATCH_SIZE) {
-			const batch = keys.slice(i, i + BATCH_SIZE);
-			await r2Service.delete(c, batch);
-		}
-
-	},
-
-	async removeByAccountId(c, accountId) {
-		await this.removeAttByField(c, "account_id", [accountId])
 	},
 
 	selectOneByKeys(c, keys, userId) {
