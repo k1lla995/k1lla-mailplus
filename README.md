@@ -339,6 +339,7 @@ pnpm deploy
 - Cloudflare 构建环境请使用 Node.js `22.13+`（或更新版本），否则 pnpm / Wrangler / Vite 可能在安装阶段报 engine 错误。
 - 如果构建日志显示使用了其他 pnpm 主版本，请在 Cloudflare 的 Build variables 中固定 `PNPM_VERSION=11.13.0`。
 - 如果 Cloudflare 项目是 Pages 而不是 Workers，请改用 Root directory `mail-vue`、Build command `pnpm install --frozen-lockfile && pnpm run build`、Output directory `dist`，并在 Build variables 中设置 `VITE_OUT_DIR=dist`（以及指向已部署 Worker 的 `VITE_BASE_URL`）；Pages 只会部署前端，不会部署本项目的 Worker 后端。
+- 浏览器登录使用仅限 `/api` 的 HttpOnly Cookie。生产环境请启用 HTTPS，推荐前端与 Worker 同源。如果分别部署在同一站点的两个子域名下，请将 Worker 变量 `web_origin` 设为前端的完整来源（如 `https://mail.example.com`，不带路径和末尾斜杠）。跨站部署请通过前端同源的 `/api` 反向代理访问 Worker。
 - 检查 Build variables 中是否残留 `VITE_OUT_DIR=dist` 或指向本机的 `VITE_BASE_URL`；这些变量会覆盖默认值，Workers 部署应删除它们或分别设为 `../mail-worker/dist` 与 `/api`。
 - 部署成功后，Cloudflare 会给出一个 `*.workers.dev` 地址；你也可以在控制台给 Worker 绑定自定义域名。
 - 自定义域名需在 Cloudflare DNS 中可解析到该 Worker（控制台「Workers 自定义域 / 路由」按提示操作即可）。

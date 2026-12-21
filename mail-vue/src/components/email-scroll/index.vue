@@ -661,15 +661,15 @@ const accountShow = computed(() => {
 function htmlToText(email) {
   if (email.content) {
 
-    const tempDiv = document.createElement('div');
+    const template = document.createElement('template');
 
-    tempDiv.innerHTML = email.content.replace(
+    template.innerHTML = email.content.replace(
         /<(img|iframe|object|embed|video|audio|source|link)[^>]*>/gi, ''
     );
 
-    const scriptsAndStyles = tempDiv.querySelectorAll('script, style, title');
+    const scriptsAndStyles = template.content.querySelectorAll('script, style, title');
     scriptsAndStyles.forEach(el => el.remove());
-    let text = tempDiv.textContent || tempDiv.innerText || '';
+    let text = template.content.textContent || '';
     text = text.replace(/\s+/g, ' ').trim();
     return cleanSpace(text)
   }

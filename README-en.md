@@ -341,6 +341,7 @@ Notes:
 - Use Node.js `22.13+` (or newer) in the Cloudflare build environment; older images can fail while installing pnpm, Wrangler, or Vite.
 - If the build image selects a different pnpm major version, pin the Cloudflare Build variable `PNPM_VERSION=11.13.0`.
 - If the Cloudflare project is Pages rather than Workers, use Root directory `mail-vue`, Build command `pnpm install --frozen-lockfile && pnpm run build`, and Output directory `dist`; set the Build variable `VITE_OUT_DIR=dist` (and point `VITE_BASE_URL` to the deployed Worker). Pages deploys only the frontend and does not deploy this Worker backend.
+- Browser login uses an HttpOnly cookie scoped to `/api`. Use HTTPS in production and serve the frontend and Worker from the same origin where possible. For two subdomains of the same site, set the Worker variable `web_origin` to the exact frontend origin, such as `https://mail.example.com`, without a path or trailing slash. For separate sites, reverse proxy `/api` through the frontend origin.
 - Check Build variables for a stale `VITE_OUT_DIR=dist` or a localhost `VITE_BASE_URL`; these override the defaults. For Workers, remove them or set them to `../mail-worker/dist` and `/api` respectively.
 - After success you get a `*.workers.dev` URL; you can also attach a custom domain in the dashboard.
 - Custom domains need DNS on Cloudflare pointing at the Worker (use Workers custom domains / routes as guided by the UI).

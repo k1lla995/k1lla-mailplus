@@ -115,7 +115,7 @@
         <el-button type="primary" :loading="setPwdLoading" @click="submitPwd">{{$t('save')}}</el-button>
       </div>
     </el-dialog>
-    <el-dialog v-model="translationSettingsShow" :title="$t('translationSettings')" width="min(520px, calc(100% - 32px))">
+    <el-dialog v-model="translationSettingsShow" @closed="translationForm.apiKey = ''" :title="$t('translationSettings')" width="min(520px, calc(100% - 32px))">
       <el-form label-position="top" class="translation-form">
         <el-form-item :label="$t('translationProvider')">
           <el-select v-model="translationForm.provider" @change="applyProviderDefaults">
@@ -126,8 +126,8 @@
           <el-input v-model.trim="translationForm.baseUrl" placeholder="https://api.example.com/v1"/>
         </el-form-item>
         <el-form-item :label="$t('translationApiKey')">
-          <el-input v-model="translationForm.apiKey" type="password" show-password autocomplete="new-password" :placeholder="translationForm.hasApiKey ? $t('translationKeySaved') : ''"/>
-          <div class="translation-key-hint">{{ $t('translationKeyHint') }}</div>
+          <el-input v-model="translationForm.apiKey" type="password" show-password autocomplete="new-password" :placeholder="canReuseTranslationKey ? $t('translationKeySaved') : ''"/>
+          <div class="translation-key-hint">{{ $t(translationForm.hasApiKey && !canReuseTranslationKey ? 'translationKeyChanged' : 'translationKeyHint') }}</div>
         </el-form-item>
         <el-form-item :label="$t('translationModel')">
           <div class="translation-model-control">
@@ -154,10 +154,9 @@
 </template>
 <script setup>
 import {clearLocalSession} from '@/utils/session.js'
-import {reactive, ref, defineOptions} from 'vue'
+import {computed, reactive, ref, watch, defineOptions} from 'vue'
 import {createTelegramBinding, resetPassword, setTelegramPush, telegramConfig, unbindTelegram, userDelete} from "@/request/my.js";
 import {useUserStore} from "@/store/user.js";
-import router from "@/router/index.js";
 import {accountSetName} from "@/request/account.js";
 import {useAccountStore} from "@/store/account.js";
 import {useI18n} from "vue-i18n";
@@ -198,6 +197,23 @@ const translationForm = reactive({
   defaultTargetLanguage: 'Chinese',
   hasApiKey: false
 })
+
+const savedTranslationConfig = ref(null)
+const canReuseTranslationKey = computed(() => {
+  const saved = savedTranslationConfig.value
+  if (!saved?.hasApiKey || translationForm.provider !== saved.provider) return false
+  const baseUrl = translationForm.baseUrl || translationProviders.find(item => item.value === translationForm.provider)?.baseUrl
+  try {
+    return new URL(baseUrl).href.replace(/\/+$/, '') === saved.baseUrl
+  } catch {
+    return false
+  }
+})
+
+watch(() => [translationForm.provider, translationForm.baseUrl], () => {
+  translationForm.apiKey = ''
+  translationModelOptions.value = []
+}, { flush: 'sync' })
 
 defineOptions({
   name: 'setting'
@@ -243,19 +259,14 @@ function setName() {
 }
 
 function changeLang(lang) {
-  let setting = {}
-  try {
-    setting = JSON.parse(localStorage.getItem('setting') || '{}')
-  } catch (e) {
-    setting = {}
-  }
-  localStorage.setItem('setting', JSON.stringify({...setting, lang}))
+  localStorage.setItem('setting', JSON.stringify({ lang }))
   window.location.reload()
 }
 
 async function loadTranslationConfig() {
   try {
     const config = await translationConfig()
+    savedTranslationConfig.value = config
     Object.assign(translationForm, config, { apiKey: '' })
   } catch (error) {
     console.error(error)
@@ -291,6 +302,10 @@ async function loadTranslationModels() {
 
 async function saveTranslationSettings() {
   if (translationLoading.value) return
+  if (translationForm.hasApiKey && !canReuseTranslationKey.value && !translationForm.apiKey.trim()) {
+    ElMessage({ message: t('translationKeyChanged'), type: 'warning', plain: true })
+    return
+  }
   translationLoading.value = true
   try {
     const config = await translationSaveConfig({
@@ -300,6 +315,7 @@ async function saveTranslationSettings() {
       apiKey: translationForm.apiKey,
       defaultTargetLanguage: translationForm.defaultTargetLanguage
     })
+    savedTranslationConfig.value = config
     Object.assign(translationForm, config, { apiKey: '' })
     translationSettingsShow.value = false
     ElMessage({ message: t('saveSuccessMsg'), type: 'success', plain: true })
@@ -409,7 +425,6 @@ const deleteConfirm = () => {
   }).then(() => {
     userDelete().then(() => {
       clearLocalSession();
-      router.replace('/login');
       ElMessage({
         message: t('delSuccessMsg'),
         type: 'success',
@@ -460,7 +475,6 @@ function submitPwd() {
     clearPasswords()
     pwdShow.value = false
     clearLocalSession()
-    router.replace('/login')
     ElMessage({ message: t('passwordChanged'), type: 'success', plain: true })
   }).catch(() => {
     form.currentPassword = ''

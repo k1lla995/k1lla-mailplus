@@ -1,4 +1,10 @@
 import { parseHTML } from 'linkedom';
+import { noticeHtml } from '../../../shared/notice.js';
+
+export function sanitizeNoticeHtml(html) {
+	const { document } = parseHTML(String(html || ''));
+	return noticeHtml(document, document);
+}
 
 const FORBIDDEN_TAGS = [
 	'script', 'style', 'iframe', 'object', 'embed', 'base', 'meta', 'form',

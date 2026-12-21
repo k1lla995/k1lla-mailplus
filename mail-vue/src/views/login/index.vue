@@ -118,6 +118,8 @@
 
 <script setup>
 import router from "@/router";
+import {loadTurnstile} from '@/utils/turnstile.js'
+import {notifySessionChange} from '@/utils/session.js'
 import {computed, nextTick, reactive, ref} from "vue";
 import {login, register} from "@/request/login.js";
 import {websiteConfig} from "@/request/setting.js";
@@ -245,8 +247,9 @@ function toggleForm() {
 
 function renderLoginTurnstile(reset = false) {
   loginVerifyShow.value = true
-  nextTick(() => {
+  nextTick(async () => {
     try {
+      await loadTurnstile()
       if (!loginTurnstileId) {
         loginTurnstileId = window.turnstile.render('.login-turnstile')
       } else if (reset) {
@@ -260,8 +263,9 @@ function renderLoginTurnstile(reset = false) {
 
 function renderRegisterTurnstile(reset = false) {
   registerVerifyShow.value = true
-  nextTick(() => {
+  nextTick(async () => {
     try {
+      await loadTurnstile()
       if (!registerTurnstileId) {
         registerTurnstileId = window.turnstile.render('.register-turnstile')
       } else if (reset) {
@@ -317,9 +321,7 @@ const submit = () => {
   }
 
   loginLoading.value = true
-  login(email, form.password, loginVerifyToken).then(async data => {
-    await saveToken(data.token)
-  }).catch(res => {
+  login(email, form.password, loginVerifyToken).then(enterMailbox).catch(res => {
     if (requiresLoginVerification.value || res.code === 400) {
       loginVerifyToken = ''
       if (res.code === 400) {
@@ -339,8 +341,14 @@ const submit = () => {
   })
 }
 
-async function saveToken(token) {
-  localStorage.setItem('token', token)
+async function enterMailbox() {
+  notifySessionChange()
+  // Start a fresh document after a challenge so its script cannot stay in the mailbox.
+  if (window.turnstile) {
+    sessionStorage.setItem('showLoginNotice', '1')
+    window.location.replace('/inbox')
+    return
+  }
   refreshWebsiteConfig()
   const user = await loginUserInfo();
   accountStore.currentAccountId = user.account.accountId;

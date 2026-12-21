@@ -1,4 +1,11 @@
 import DOMPurify from 'dompurify'
+import { noticeHtml } from '../../../shared/notice.js'
+
+export function sanitizeNoticeHtml(html) {
+  const template = document.createElement('template')
+  template.innerHTML = String(html || '')
+  return noticeHtml(document, template.content)
+}
 
 const SANITIZE_OPTIONS = {
   FORBID_TAGS: [

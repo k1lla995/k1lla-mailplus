@@ -50,6 +50,23 @@ describe('translation provider model discovery', () => {
 		fetchMock.mockRestore();
 	});
 
+	it('does not send a replacement key to the previous URL when switching providers', async () => {
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ data: [] }));
+		try {
+			const savedRow = { provider: 'custom', base_url: 'https://old.example/v1', api_key_cipher: 'saved' };
+			await translationService.listModels(configContext(savedRow), 1, { provider: 'openai', apiKey: 'new-key' });
+			expect(fetchMock).toHaveBeenCalledWith('https://api.openai.com/v1/models', expect.objectContaining({
+				redirect: 'error', headers: expect.objectContaining({ authorization: 'Bearer new-key' })
+			}));
+			await expect(translationService.listModels(configContext(savedRow), 1, {
+				provider: 'custom', baseUrl: '', apiKey: 'new-key'
+			})).rejects.toThrow('Base URL is required');
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		} finally {
+			fetchMock.mockRestore();
+		}
+	});
+
 	it('uses Anthropic model-list authentication and endpoint', async () => {
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: [{ id: 'claude-current' }] }), { status: 200 }));
 		await expect(translationService.listModels(configContext(null), 1, {

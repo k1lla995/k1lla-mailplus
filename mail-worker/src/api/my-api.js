@@ -1,3 +1,4 @@
+import { setSessionCookie } from '../security/session-service';
 import app from '../hono/hono';
 import userService from '../service/user-service';
 import result from '../model/result';
@@ -11,11 +12,13 @@ app.get('/my/loginUserInfo', async (c) => {
 
 app.put('/my/resetPassword', async (c) => {
 	await userService.resetPassword(c, await c.req.json(), userContext.getUserId(c));
+	setSessionCookie(c, null);
 	return c.json(result.ok());
 });
 
 app.delete('/my/delete', async (c) => {
 	await userService.delete(c, userContext.getUserId(c));
+	setSessionCookie(c, null);
 	return c.json(result.ok());
 });
 

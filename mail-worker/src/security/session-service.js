@@ -1,7 +1,23 @@
+import { getCookie, setCookie } from 'hono/cookie';
 import constant from '../const/constant';
 import jwtUtils from '../utils/jwt-utils';
 import BizError from '../error/biz-error';
 import { t } from '../i18n/i18n';
+
+const SESSION_COOKIE = 'mailplus_session';
+
+export function setSessionCookie(c, token) {
+	if (!c.get('webSession')) return;
+	const url = new URL(c.req.url);
+	const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+	setCookie(c, SESSION_COOKIE, token || '', {
+		httpOnly: true,
+		secure: url.protocol === 'https:' || !local,
+		sameSite: 'Strict',
+		path: '/api',
+		maxAge: token ? constant.TOKEN_EXPIRE : 0
+	});
+}
 
 // Run on initialization, or on first login for an existing installation.
 // D1 revokes sessions in the same transaction as the account change.
@@ -49,7 +65,8 @@ export async function createSession(c, user) {
 }
 
 export async function getSession(c) {
-	const claims = await jwtUtils.verifyToken(c, c.req.header(constant.TOKEN_HEADER));
+	const token = c.get('webSession') ? getCookie(c, SESSION_COOKIE) : c.req.header(constant.TOKEN_HEADER);
+	const claims = await jwtUtils.verifyToken(c, token);
 	if (claims?.purpose !== 'login' || !claims.exp || !claims.token || !claims.userId) return null;
 	const user = await c.env.db.prepare(`SELECT u.user_id AS userId, u.email, u.type, u.active_time AS activeTime
 		FROM login_session s JOIN user u ON u.user_id = s.user_id

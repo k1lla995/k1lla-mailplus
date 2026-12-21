@@ -9,31 +9,7 @@
   <link rel="icon" href="/codex-pet-favicon.png" type="image/png">
   <link rel="manifest" href="/api/setting/pwaManifest">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-  <script>
-    const root = document.documentElement
-    const cachedPrimaryColor = localStorage.getItem('mailplus.primary-color')
-    if (/^#[0-9a-f]{6}$/i.test(cachedPrimaryColor || '')) {
-      root.style.setProperty('--loading-primary', cachedPrimaryColor)
-    }
-
-    const uiStoreStr = localStorage.getItem('ui')
-    const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-    let isDark = systemPrefersDark
-    if (uiStoreStr) {
-      const uiStore = JSON.parse(uiStoreStr)
-      const themeMode = ['light', 'dark', 'system'].includes(uiStore.themeMode)
-        ? uiStore.themeMode
-        : (uiStore.dark ? 'dark' : 'light')
-      isDark = (themeMode === 'system'
-        ? window.matchMedia('(prefers-color-scheme: dark)').matches
-        : themeMode === 'dark')
-    }
-    root.setAttribute('class', isDark ? 'dark' : '');
-    const metaTag = document.getElementById('theme-color-meta');
-    const isMobile = !window.matchMedia("(pointer: fine) and (hover: hover)").matches;
-    metaTag.setAttribute('content', isDark ? (isMobile ? '#141414' : '#000000') : (isMobile ? '#FFFFFF' : '#F1F1F1'));
-  </script>
+  <script src="/bootstrap.js"></script>
 </head>
 <style>
   html {
@@ -346,14 +322,6 @@
     </div>
   </div>
 </div>
-<script>
-  const loadingPet = document.getElementById('loading-pet')
-  if (loadingPet) {
-    const moods = ['calm', 'wink', 'joy']
-    loadingPet.dataset.mood = moods[Math.floor(Math.random() * moods.length)]
-    loadingPet.style.setProperty('--pet-stagger', `-${(Math.random() * 0.8).toFixed(2)}s`)
-  }
-</script>
 <div id="app"></div>
 <script type="module" src="/src/main.js"></script>
 </body>

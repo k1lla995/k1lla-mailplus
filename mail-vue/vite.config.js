@@ -8,12 +8,28 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(({mode}) => {
     const env = loadEnv(mode, process.cwd(), 'VITE')
+    const devApi = /^https?:\/\//.test(env.VITE_BASE_URL) ? new URL(env.VITE_BASE_URL) : null
     const defaultOutDir = mode === 'release' ? '../mail-worker/dist' : 'dist'
     return {
         server: {
             host: true,
             port: 3001,
             hmr: true,
+            fs: { allow: [__dirname, path.resolve(__dirname, '../shared')] },
+            proxy: devApi ? {
+                '/api': {
+                    target: devApi.origin,
+                    changeOrigin: true,
+                    rewrite: url => url.replace(/^\/api/, devApi.pathname.replace(/\/$/, '')),
+                    configure(proxy) {
+                        proxy.on('proxyReq', (req, incoming) => {
+                            if (incoming.headers.origin === 'http://' + incoming.headers.host) {
+                                req.setHeader('Origin', devApi.origin)
+                            }
+                        })
+                    }
+                }
+            } : undefined,
         },
         base: env.VITE_STATIC_URL || '/',
         plugins: [vue(),

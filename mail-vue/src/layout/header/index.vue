@@ -315,14 +315,15 @@ onMounted(() => {
 
 onUnmounted(() => stopInteractiveMotion())
 
-function clickLogout() {
+async function clickLogout() {
   logoutLoading.value = true
-  logout().then(() => {
+  try {
+    await logout()
     clearLocalSession()
-    router.replace('/login')
-  }).finally(() => {
+  } catch {
+    // The interceptor handles expired sessions and displays transport errors.
     logoutLoading.value = false
-  })
+  }
 }
 
 function formatName(email) {

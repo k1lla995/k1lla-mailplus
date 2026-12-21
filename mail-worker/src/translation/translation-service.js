@@ -101,6 +101,10 @@ function normalizeConfig(input = {}) {
 	};
 }
 
+function canReuseKey(row, config) {
+	return Boolean(row?.api_key_cipher) && row.provider === config.provider && row.base_url === config.baseUrl;
+}
+
 function publicConfig(row) {
 	const provider = row?.provider || 'openai';
 	const defaults = PROVIDERS[provider] || PROVIDERS.openai;
@@ -605,7 +609,7 @@ async function requestTranslation(config, apiKey, source, targetLanguage, retry 
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), TRANSLATION_REQUEST_TIMEOUT_MS);
 	try {
-		response = await fetch(endpointFor(config), { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+		response = await fetch(endpointFor(config), { method: 'POST', headers, redirect: 'error', body: JSON.stringify(body), signal: controller.signal });
 	} catch {
 		if (controller.signal.aborted) {
 			throw new BizError('Translation provider did not respond within 110 seconds.', 504);
@@ -646,12 +650,11 @@ const translationService = {
 
 	async saveConfig(c, userId, input = {}) {
 		input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-		const previous = await c.env.db.prepare('SELECT api_key_cipher FROM translation_config WHERE user_id = ?').bind(userId).first();
+		const previous = await c.env.db.prepare('SELECT provider, base_url, api_key_cipher FROM translation_config WHERE user_id = ?').bind(userId).first();
 		const config = normalizeConfig(input);
 		if (!config.model) throw new BizError('Translation model name is required.', 400);
 
-		let apiKeyCipher = previous?.api_key_cipher || '';
-		if (input.clearApiKey === true) apiKeyCipher = '';
+		let apiKeyCipher = input.clearApiKey !== true && canReuseKey(previous, config) ? previous.api_key_cipher : '';
 		if (typeof input.apiKey === 'string' && normalizeApiKey(input.apiKey)) {
 			apiKeyCipher = await encryptApiKey(c.env, normalizeApiKey(input.apiKey));
 		}
@@ -670,17 +673,20 @@ const translationService = {
 	async listModels(c, userId, input = {}) {
 		input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
 		const row = await c.env.db.prepare('SELECT provider, base_url, model, default_target_language, api_key_cipher FROM translation_config WHERE user_id = ?').bind(userId).first();
-		const config = normalizeConfig({ provider: input.provider || row?.provider, baseUrl: input.baseUrl || row?.base_url, model: input.model || row?.model });
+		const provider = String(input.provider || row?.provider || '').trim().toLowerCase();
+		const config = normalizeConfig({
+			provider,
+			baseUrl: input.baseUrl === undefined && provider === row?.provider ? row.base_url : input.baseUrl,
+			model: input.model || row?.model
+		});
 		let apiKey = normalizeApiKey(input.apiKey);
-		const savedConfig = row ? publicConfig(row) : null;
-		const canUseSavedKey = savedConfig && savedConfig.provider === config.provider && savedConfig.baseUrl === config.baseUrl;
-		if (!apiKey && canUseSavedKey && row?.api_key_cipher) apiKey = await decryptApiKey(c.env, row.api_key_cipher);
+		if (!apiKey && canReuseKey(row, config)) apiKey = await decryptApiKey(c.env, row.api_key_cipher);
 		const protocol = PROVIDERS[config.provider]?.protocol || 'openai';
 		const headers = protocol === 'anthropic'
 			? { 'content-type': 'application/json', ...(apiKey ? { 'x-api-key': apiKey } : {}), 'anthropic-version': '2023-06-01' }
 			: { accept: 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) };
 		let response;
-		try { response = await fetch(modelsEndpointFor(config), { method: 'GET', headers }); } catch {
+		try { response = await fetch(modelsEndpointFor(config), { method: 'GET', headers, redirect: 'error' }); } catch {
 			throw new BizError('Translation provider model list could not be reached.', 502);
 		}
 		const data = await response.json().catch(() => ({}));

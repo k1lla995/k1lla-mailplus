@@ -1,5 +1,8 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
+import telegramService from '../src/service/telegram-service';
+import userTelegramService from '../src/service/user-telegram-service';
+import KvConst from '../src/const/kv-const';
 import jwtUtils from '../src/utils/jwt-utils';
 import attService from '../src/service/att-service';
 import s3Service from '../src/service/s3-service';
@@ -20,6 +23,36 @@ const login = async (password, email = env.admin) => {
 const info = async token => (await json('/my/loginUserInfo', token)).code;
 
 describe('device session lifecycle', () => {
+	it('keeps browser credentials in a scoped cookie and rejects cross-origin and unmarked requests', async () => {
+		const password = await init();
+		const origin = 'https://example.com';
+		const web = (path, method = 'GET', extra = {}, body) => SELF.fetch(origin + '/api' + path, {
+			method, headers: { Origin: origin, 'X-Mailplus-Client': 'web', 'Content-Type': 'application/json', ...extra },
+			body: body && JSON.stringify(body)
+		});
+		const response = await web('/login', 'POST', {}, { email: env.admin, password });
+		expect(await response.json()).toMatchObject({ code: 200, data: null });
+		const cookie = response.headers.get('Set-Cookie');
+		for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/api', 'Max-Age=2592000']) {
+			expect(cookie).toContain(flag);
+		}
+		const headers = { Cookie: cookie.split(';')[0] };
+		const config = await web('/setting/websiteConfig', 'GET', headers);
+		expect((await config.json()).data.authenticated).toBe(true);
+		expect(config.headers.get('Cache-Control')).toContain('no-store');
+		const infoPath = '/my/loginUserInfo';
+		const unmarked = await SELF.fetch(origin + '/api' + infoPath, { headers });
+		expect((await unmarked.json()).code).toBe(401);
+		expect((await web('/logout', 'DELETE', { ...headers, Origin: 'https://other.example.com' })).status).toBe(403);
+		const user = (await (await web(infoPath, 'GET', headers)).json()).data;
+		const emailId = await createMail({ userId: user.userId, accountId: user.account.accountId });
+		const attachment = await web('/email/attachment?' + new URLSearchParams({ emailId, key: imageKey }), 'GET', headers);
+		expect(await attachment.text()).toBe('image bytes');
+		const logout = await web('/logout', 'DELETE', headers);
+		expect(logout.headers.get('Set-Cookie')).toContain('Max-Age=0');
+		expect((await (await web(infoPath, 'GET', headers)).json()).code).toBe(401);
+	});
+
 	it('signs out only the requesting device and rejects expired sessions', async () => {
 		const password = await init();
 		const first = await login(password);
@@ -189,5 +222,62 @@ describe('private Telegram previews', () => {
 		expect(denied.status).toBe(403);
 		expect(denied.headers.get('Cache-Control')).toBe('private, no-store');
 		expect((await api(preview + inline)).status).toBe(403);
+	});
+});
+
+describe('sensitive settings and delivery', () => {
+	it('only reuses a translation key for the same provider and normalized endpoint', async () => {
+		const token = await login(await init());
+		const save = data => json('/translation/config', token, 'PUT', data);
+		const config = { provider: 'openai', baseUrl: 'https://example.com/v1', model: 'first' };
+		const saved = await save({ ...config, apiKey: 'first-key' });
+		expect(saved.data).toMatchObject({ ...config, hasApiKey: true });
+		expect(saved.data.apiKey).toBeUndefined();
+		const stored = () => env.db.prepare('SELECT provider, base_url, api_key_cipher FROM translation_config').first();
+		const original = await stored();
+		expect((await save({ ...config, model: 'second', baseUrl: 'https://EXAMPLE.COM/v1/' })).code).toBe(200);
+		expect((await save({ ...config, provider: 'custom', apiKey: '   ' })).code).toBe(400);
+		const changed = { ...config, baseUrl: 'https://example.com/other' };
+		expect((await save(changed)).code).toBe(400);
+		expect(await stored()).toEqual(original);
+		expect((await save({ ...changed, apiKey: 'replacement' })).code).toBe(200);
+		expect((await stored()).api_key_cipher).not.toBe(original.api_key_cipher);
+	});
+
+	it('filters notices on write and when reading legacy settings', async () => {
+		const token = await login(await init());
+		const noticeContent = '<p style="color:red" onclick="test()"><strong>Hello</strong><img src="x"></p><script>bad()</script>';
+		const safe = '<p><strong>Hello</strong></p>';
+		expect((await json('/setting/set', token, 'PUT', { noticeContent })).code).toBe(200);
+		expect((await env.db.prepare('SELECT notice_content FROM setting').first()).notice_content).toBe(safe);
+		const settings = await env.kv.get(KvConst.SETTING, 'json');
+		await env.kv.put(KvConst.SETTING, JSON.stringify({ ...settings, noticeContent }));
+		expect((await json('/setting/query', token)).data.noticeContent).toBe(safe);
+		expect((await json('/setting/websiteConfig')).data.noticeContent).toBe(safe);
+	});
+
+	it('drops prepared Telegram messages after suspension, deletion or rebinding', async () => {
+		const root = await login(await init());
+		const { userId } = await addMember(root, 'queued@example.com');
+		await env.db.prepare("INSERT INTO user_telegram(user_id, authorized, push_enabled, chat_id) VALUES (?, 1, 1, '123')").bind(userId).run();
+		const c = { env, get: () => ({ tgBotToken: 'test' }) };
+		const message = { userId, emailId: 7, text: 'hello' };
+		const recipient = await userTelegramService.recipient(c, userId);
+		const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true}'));
+		try {
+			for (const [status, deleted] of [[1, 0], [0, 1]]) {
+				await env.db.prepare('UPDATE user SET status = ?, is_del = ? WHERE user_id = ?').bind(status, deleted, userId).run();
+				await telegramService.sendEmailToBot(c, message, recipient);
+			}
+			await env.db.prepare('UPDATE user SET is_del = 0 WHERE user_id = ?').bind(userId).run();
+			await env.db.prepare("UPDATE user_telegram SET chat_id = '456' WHERE user_id = ?").bind(userId).run();
+			await telegramService.sendEmailToBot(c, message, recipient);
+			expect(send).not.toHaveBeenCalled();
+			await telegramService.sendEmailToUser(c, message);
+			expect(send).toHaveBeenCalledTimes(1);
+			expect(JSON.parse(send.mock.calls[0][1].body).chat_id).toBe('456');
+		} finally {
+			send.mockRestore();
+		}
 	});
 });

@@ -1,3 +1,4 @@
+import { sanitizeNoticeHtml } from '../utils/html-sanitize-utils';
 import KvConst from '../const/kv-const';
 import setting from '../entity/setting';
 import orm from '../entity/orm';
@@ -76,6 +77,8 @@ const settingService = {
 		// Clone so masking never mutates the request/KV-backed settings cache.
 		const settingRow = { ...rawSetting, resendTokens: { ...rawSetting.resendTokens } };
 
+		settingRow.noticeContent = sanitizeNoticeHtml(settingRow.noticeContent);
+
 		if (!showSiteKey) {
 			settingRow.siteKey = settingRow.siteKey ? `${settingRow.siteKey.slice(0, 6)}******` : null;
 		}
@@ -121,6 +124,7 @@ const settingService = {
 	async set(c, params) {
 		const settingData = await this.query(c);
 		params = { ...params };
+		if ('noticeContent' in params) params.noticeContent = sanitizeNoticeHtml(params.noticeContent);
 
 		// Ignore empty/masked secrets so bulk frontend saves cannot clear Telegram config.
 		const secretFields = ['tgBotToken', 'tgWebhookSecret', 'secretKey', 's3AccessKey', 's3SecretKey', 'siteKey'];
@@ -268,6 +272,7 @@ const settingService = {
 		const token = await userContext.getToken(c);
 
 		return {
+			authenticated: Boolean(token),
 			register: settingRow.register,
 			title: settingRow.title,
 			manyEmail: settingRow.manyEmail,

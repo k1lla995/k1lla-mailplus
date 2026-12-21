@@ -1,16 +1,18 @@
 import {clearLocalSession} from '@/utils/session.js'
 import axios from "axios";
-import router from "@/router";
+import {apiBase, webHeaders} from '@/utils/convert.js'
+import {useUserStore} from '@/store/user.js'
 import i18n from "@/i18n/index.js";
 import {useSettingStore} from "@/store/setting.js";
 
 let http = axios.create({
-    baseURL: import.meta.env.VITE_BASE_URL || '/api'
+    baseURL: apiBase,
+    headers: webHeaders,
+    withCredentials: true
 });
 
 http.interceptors.request.use(config => {
     const { lang } = useSettingStore();
-    config.headers.Authorization = `${localStorage.getItem('token')}`
     config.headers['accept-language'] = lang
     return config
 })
@@ -22,7 +24,7 @@ http.interceptors.response.use((res) => {
             const noMsg = res.config.noMsg;
             const data = res.data
 
-            if (data.code === 401 && res.config.headers.Authorization === localStorage.getItem('token')) {
+            if (data.code === 401 && useUserStore().user.userId) {
                 ElMessage({
                     message: data.message,
                     type: 'error',
@@ -31,7 +33,6 @@ http.interceptors.response.use((res) => {
                     repeatNum: -4,
                 })
                 clearLocalSession()
-                router.replace('/login')
                 return reject(data)
             } else if (noMsg) {
                 return data.code === 200 ? resolve(data.data) : reject(data)
@@ -45,16 +46,6 @@ http.interceptors.response.use((res) => {
                 })
                 reject(data)
 
-            } else if (data.code === 502) {
-                ElMessage({
-                    dangerouslyUseHTMLString: true,
-                    message: data.message,
-                    type: 'error',
-                    plain: true,
-                    grouping: true,
-                    repeatNum: -4,
-                })
-                reject(data)
             } else if (data.code !== 200) {
                 ElMessage({
                     message: data.message,
@@ -70,9 +61,9 @@ http.interceptors.response.use((res) => {
     },
     (error) => {
 
-        if (error.status === 403) {
-            location.reload();
-            return;
+        if (error.response?.status === 401 && useUserStore().user.userId) {
+            clearLocalSession()
+            return Promise.reject(error)
         }
 
         const noMsg = error.config.noMsg;

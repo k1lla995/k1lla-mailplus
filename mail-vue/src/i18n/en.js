@@ -441,6 +441,7 @@ const en = {
     translationConfigured: 'Configured (API Key is stored on the server)',
     translationNotConfigured: 'Translation provider is not configured',
     translationKeySaved: 'API Key saved. Leave blank to keep the current key',
+    translationKeyChanged: 'Enter the API key again after changing the provider or API URL.',
     translationKeyHint: 'The key is encrypted and stored in the Worker. It is never returned to the browser.',
     configure: 'Configure'
 }

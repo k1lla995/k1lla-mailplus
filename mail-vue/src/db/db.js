@@ -8,6 +8,11 @@ const userStore = useUserStore();
 let db =  shallowRef({})
 
 function createDB() {
+    db.value.close?.()
+    if (!userStore.user.email) {
+        db.value = {}
+        return
+    }
     db.value = new Dexie(userStore.user.email);
     db.value.version(1).stores({
         draft: '++draftId,createTime'

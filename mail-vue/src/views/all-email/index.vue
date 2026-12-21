@@ -182,7 +182,8 @@ if (paramsStar) {
 }
 
 watch(() => params, () => {
-  localStorage.setItem('all-email-params', JSON.stringify(params))
+  const { type, timeSort, status, searchType } = params
+  localStorage.setItem('all-email-params', JSON.stringify({ type, timeSort, status, searchType }))
 }, {
   deep: true
 })

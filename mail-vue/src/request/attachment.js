@@ -1,15 +1,17 @@
-import { apiBase } from '@/utils/convert.js'
+import { clearLocalSession } from '@/utils/session.js'
+import { apiBase, webHeaders } from '@/utils/convert.js'
 import { fileToBase64 } from '@/utils/file-utils.js'
 import { sanitizeEmailHtml } from '@/utils/sanitize-html.js'
 
-// Keep the session credential in the request header, never in HTML, drafts or URLs.
 export async function fetchAttachment(emailId, key) {
   const params = new URLSearchParams({ emailId, key })
   const response = await fetch(apiBase + '/email/attachment?' + params, {
-    headers: { Authorization: localStorage.getItem('token') || '' },
+    headers: webHeaders,
+    credentials: 'include',
     cache: 'no-store',
     redirect: 'error'
   })
+  if (response.status === 401) clearLocalSession()
   if (!response.ok) throw new Error('Attachment unavailable')
   const blob = await response.blob()
   if (blob.type !== 'application/octet-stream' && !blob.type.startsWith('image/')) {

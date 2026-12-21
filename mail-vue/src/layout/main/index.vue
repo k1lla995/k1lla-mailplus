@@ -15,7 +15,8 @@
 import account from '@/layout/account/index.vue'
 import {useUiStore} from "@/store/ui.js";
 import {useSettingStore} from "@/store/setting.js";
-import {computed, onBeforeUnmount, onMounted, watch} from "vue";
+import {sanitizeNoticeHtml} from '@/utils/sanitize-html.js'
+import {computed, h, onBeforeUnmount, onMounted, watch} from "vue";
 import { useRoute } from 'vue-router'
 import { hasPerm } from "@/perm/perm.js"
 
@@ -62,33 +63,32 @@ function showNotice(data) {
     elNotification.close()
   }
 
-  const style = document.createElement('style');
-  style.innerHTML = `
-  .custom-notice.el-notification {
-    --el-notification-width: min(${data.noticeWidth}px,calc(100% - 30px)) !important;
-  }
-  `;
-
-  document.head.appendChild(style);
+  const width = Number(data.noticeWidth)
+  document.documentElement.style.setProperty('--notice-width', (width > 0 && Number.isFinite(width) ? width : 340) + 'px')
 
   elNotification = ElNotification({
     title: data.noticeTitle,
-    message: `<div style="width: 100%;height: 100%;">${data.noticeContent}</div>`,
+    message: h('div', { innerHTML: sanitizeNoticeHtml(data.noticeContent) }),
     type: data.noticeType === 'none' ? '' : data.noticeType,
     duration: data.noticeDuration,
     position: data.noticePosition,
     offset: data.noticeOffset,
-    dangerouslyUseHTMLString: true,
     customClass: 'custom-notice'
   })
 }
 
 onMounted(() => {
+  if (sessionStorage.getItem('showLoginNotice')) {
+    sessionStorage.removeItem('showLoginNotice')
+    uiStore.showNotice()
+  }
   window.addEventListener('resize', handleResize)
   handleResize()
 })
 
 onBeforeUnmount(() => {
+  elNotification?.close()
+  document.documentElement.style.removeProperty('--notice-width')
   window.removeEventListener('resize', handleResize)
 })
 
@@ -103,6 +103,10 @@ const handleResize = () => {
 
 </script>
 <style lang="scss" scoped>
+:global(.custom-notice.el-notification) {
+  --el-notification-width: min(var(--notice-width, 340px), calc(100% - 30px)) !important;
+}
+
 
 .block-show {
   position: fixed;

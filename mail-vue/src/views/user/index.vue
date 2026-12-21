@@ -494,7 +494,8 @@ if (paramsStar) {
 }
 
 watch(() => params, () => {
-  localStorage.setItem('user-params', JSON.stringify(params))
+  const { num, size, timeSort, status } = params
+  localStorage.setItem('user-params', JSON.stringify({ num, size, timeSort, status }))
 }, {
   deep: true
 })

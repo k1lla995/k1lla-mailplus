@@ -97,6 +97,10 @@ const telegramService = {
 		const inlineKeyboard = [[{ text: 'View', web_app: { url: webAppUrl } }]];
 		if (emailRow.code) inlineKeyboard.push([{ text: emailRow.code, copy_text: { text: emailRow.code } }]);
 
+		// The preview was signed asynchronously. Drop it if the account or binding changed meanwhile.
+		const current = await userTelegramService.recipient(c, emailRow.userId);
+		if (!current?.chatId || current.chatId !== chatId || current.updatedAt !== updatedAt) return;
+
 		try {
 			await telegramApi(tgBotToken, 'sendMessage', {
 				chat_id: chatId,
