@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red.svg" alt="MIT + NO CLAUDE License (MITNC-1.0)" /></a>
   <img src="https://img.shields.io/badge/frontend-Vue%203-42b883.svg" alt="Vue 3" />
   <img src="https://img.shields.io/badge/backend-Cloudflare%20Workers-f38020.svg" alt="Cloudflare Workers" />
 </p>
@@ -528,4 +528,8 @@ Opening Trash or running the scheduled task removes expired messages in batches 
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+
+OpenAI, Google, DeepSeek, and all other non-excluded users may use, modify, distribute, and sell this project free of charge under the license terms. Section 2 excludes Anthropic, PBC, its affiliates, and the other parties defined there.
+
+Independent users may choose their own tools, including Claude, for their own non-Anthropic purposes. This grants Anthropic no rights to retain the work or use it for training, evaluation, or any other purpose. Redistributions must preserve the copyright notice, permission notice, and Section 2.

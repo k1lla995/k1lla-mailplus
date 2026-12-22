@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red.svg" alt="MIT + NO CLAUDE License (MITNC-1.0)" /></a>
   <img src="https://img.shields.io/badge/frontend-Vue%203-42b883.svg" alt="Vue 3" />
   <img src="https://img.shields.io/badge/backend-Cloudflare%20Workers-f38020.svg" alt="Cloudflare Workers" />
 
@@ -525,7 +525,11 @@ https://你的项目域名/api/init/你的jwt_secret
 | :---: | :---: |
 | ![管理后台](doc/demo/demo3.png) | ![系统数据](doc/demo/demo4.png) |
 
-## 开源协议
+## 许可证
 
-本项目使用 [MIT License](LICENSE) 开源。
+本项目采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。
+
+OpenAI、Google、DeepSeek 以及其他未被排除的个人和组织均可按许可条款免费使用、修改、分发和销售本项目。许可证第 2 条明确排除 Anthropic, PBC、其关联方及该条列明的其他主体。
+
+独立用户可以为自己的用途选择工具，包括 Claude。这不会授予 Anthropic 保留本项目内容或将其用于训练、评估等用途的权利。再分发时须保留版权声明、许可声明和第 2 条的排除条款。
 

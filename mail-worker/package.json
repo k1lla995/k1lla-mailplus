@@ -2,6 +2,7 @@
 	"name": "mail-worker",
 	"version": "0.0.0",
 	"private": true,
+	"license": "SEE LICENSE IN ../LICENSE",
 	"packageManager": "pnpm@11.13.0",
 	"scripts": {
 		"build": "pnpm --prefix ../mail-vue install --frozen-lockfile && pnpm --prefix ../mail-vue run build",
