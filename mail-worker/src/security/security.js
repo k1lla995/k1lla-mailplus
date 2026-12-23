@@ -18,8 +18,7 @@ const exclude = [
 	'/webhooks',
 	'/init',
 	'/public/genToken',
-	'/telegram',
-	'/test'
+	'/telegram'
 ];
 
 const requirePerms = [
