@@ -53,7 +53,8 @@ export async function email(message, env, ctx) {
 
 		const ruleReason = checkBlock(blackSubject, blackContent, blackFrom, email);
 		const spamFlag = checkSpam(email);
-		const disposableDomainFlag = disposableDomainService.isDisposable(email.from?.address);
+		const domains = await disposableDomainService.getDomains(env.kv);
+		const disposableDomainFlag = disposableDomainService.isDisposable(email.from?.address, domains);
 
 		const account = await accountService.selectByEmailIncludeDel({ env: env }, message.to);
 

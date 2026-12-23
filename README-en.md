@@ -464,7 +464,7 @@ If an email matches more than one rule, Trash shows the most specific reason usi
 
 1. **Blacklist rule**: a sender/address domain in the system blacklist, or in the sender blacklist assigned through the recipient's role.
 2. **Manual rule**: a subject or body keyword in the system blacklist.
-3. **Auto-detected spam**: an upstream spam header or a domain from the built-in disposable-email list.
+3. **Auto-detected spam** from an upstream spam header or the automatically updated disposable-email list.
 4. **Recently deleted**: an email manually moved to Trash from a mailbox list, email detail page, or batch action.
 
 ### Automatic rules
@@ -473,9 +473,9 @@ Automatic rules are enabled by default and do not need configuration:
 
 - `X-Spam-Flag` values of `yes`, `true`, or `1` are treated as spam.
 - `X-Spam-Status` is treated as spam when it contains `yes` or `spam`, or when its `score` is greater than or equal to `required`.
-- Sender domains are matched against the bundled disposable-email domain list. A listed parent domain also matches its subdomains. For example, a list entry for `example-temp.com` also matches `mail.example-temp.com`.
+- Sender domains are matched against the disposable-email domain list. A listed parent domain also matches its subdomains. For example, a list entry for `example-temp.com` also matches `mail.example-temp.com`.
 
-The disposable-domain data comes from [disposable-email-domains/disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains). It is released under CC0 and bundled into the Worker, so receiving mail does not rely on an external network request.
+The disposable-domain data comes from [disposable-email-domains/disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) under CC0. Incoming mail checks the in-memory cache or KV without contacting GitHub.
 
 ### Configure manual rules and blacklists
 
@@ -496,13 +496,17 @@ Keywords use literal contains matching. Use specific phrases rather than short c
 
 ### Update the disposable-domain list
 
-Before a Worker release, maintainers can fetch the latest upstream revision and generate a new bundled snapshot:
+After deployment, the existing daily schedule (`0 16 * * *`, 16:00 UTC) checks GitHub for updates. On first sync or a revision change, the Worker downloads the list at that revision, validates and deduplicates it, and writes it to `spam:disposable-domains:v1` in the existing `kv` namespace. Updates take effect without redeployment. Each instance caches the list for five minutes.
+
+Failed downloads or writes, invalid entries and lists smaller than half the baseline leave the last successful version intact. The next scheduled run retries. Before the first sync or when a valid list is unavailable, the Worker uses a cached or bundled copy. Search Worker logs for `disposable-domain` or `Updated` to troubleshoot updates.
+
+To refresh the bundled fallback separately, run this command from the repository root.
 
 ```bash
 pnpm --dir mail-worker update:disposable-domains
 ```
 
-Commit the generated `mail-worker/src/const/disposable-domains.js`, then build and deploy the Worker normally. The command contacts GitHub only during development or CI updates; production mail delivery does not contact GitHub.
+Commit the generated `mail-worker/src/const/disposable-domains.js`, then build and deploy the Worker normally. This command leaves production KV unchanged.
 
 ### Upgrade note
 

@@ -5,6 +5,7 @@ import verifyRecordService from './service/verify-record-service';
 import emailService from './service/email-service';
 import { publicAsset } from './service/file-access-service';
 import analysisService from './service/analysis-service';
+import disposableDomainService from './service/disposable-domain-service';
 export default {
 	 async fetch(req, env, ctx) {
 
@@ -25,6 +26,9 @@ export default {
 	},
 	email: email,
 	async scheduled(c, env, ctx) {
+		ctx.waitUntil(disposableDomainService.refresh(env.kv).catch(error => {
+			console.error('Disposable-domain update failed, retaining existing rules', error);
+		}));
 		await verifyRecordService.clearRecord({ env })
 		await userService.resetDaySendCount({ env })
 		await emailService.completeReceiveAll({ env })

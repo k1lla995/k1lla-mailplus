@@ -463,7 +463,7 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 
 1. **黑名单规则判断**：系统黑名单中的发件人/域名，或用户角色配置的发件人黑名单。
 2. **手动规则判断**：系统黑名单中的邮件主题关键词或正文关键词。
-3. **规则自动判断垃圾邮件**：邮件头的垃圾评分，或内置临时邮箱域名清单。
+3. **规则自动判断垃圾邮件**：邮件头的垃圾评分，或自动更新的临时邮箱域名清单。
 4. **最近删除**：用户在邮箱列表、详情页或批量操作中手动移入回收站的邮件。
 
 ### 自动规则
@@ -472,9 +472,9 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 
 - 当邮件头 `X-Spam-Flag` 为 `yes`、`true` 或 `1` 时，系统将其视为垃圾邮件。
 - 当 `X-Spam-Status` 包含 `yes` 或 `spam`，或者其中的 `score` 大于等于 `required` 时，系统将其视为垃圾邮件。
-- 发件人域名会与内置临时邮箱域名清单匹配，子域名也会命中其已收录的父域名。例如，清单中存在 `example-temp.com` 时，`mail.example-temp.com` 也会被识别。
+- 发件人域名会与临时邮箱域名清单匹配，子域名也会命中其已收录的父域名。例如，清单中存在 `example-temp.com` 时，`mail.example-temp.com` 也会被识别。
 
-临时邮箱域名清单来源于 [disposable-email-domains/disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains)，以 CC0 许可发布，并随 Worker 一起部署，因此收信时不依赖外部网络。
+临时邮箱域名清单来源于 [disposable-email-domains/disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains)，以 CC0 许可发布。收信时只查询本地缓存或 KV，不访问 GitHub。
 
 ### 配置手动规则和黑名单
 
@@ -495,13 +495,17 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 
 ### 更新临时邮箱域名清单
 
-维护者可在发布 Worker 前执行以下命令，下载上游最新提交并生成新的内置快照：
+部署后，Worker 复用现有的每日定时任务（`0 16 * * *`，北京时间 00:00）检查 GitHub 上游版本。首次同步或版本变化时，Worker 下载对应版本的清单，校验并去重后写入现有 `kv` 命名空间的 `spam:disposable-domains:v1`，无需重新部署。各实例缓存清单 5 分钟，更新可能稍后生效。
+
+下载或写入失败、格式异常、域名数不足原有基准一半时，保留上次成功的版本，下次定时任务重试。首次同步前或无法读取有效清单时，使用可用缓存或随 Worker 发布的内置清单。可在 Worker 日志中搜索 `disposable-domain` 或 `Updated` 排查更新情况。
+
+如需单独更新随代码发布的备用清单，可在项目根目录执行：
 
 ```bash
 pnpm --dir mail-worker update:disposable-domains
 ```
 
-提交生成的 `mail-worker/src/const/disposable-domains.js` 后，按常规流程构建并部署 Worker。该命令只在开发或 CI 更新时访问 GitHub；线上收信不会访问 GitHub。
+提交生成的 `mail-worker/src/const/disposable-domains.js` 后，按常规流程构建并部署 Worker。此命令不改动线上 KV。
 
 ### 升级注意事项
 
