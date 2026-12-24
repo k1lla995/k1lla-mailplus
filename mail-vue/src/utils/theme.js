@@ -28,12 +28,28 @@ function mixColor(rgb, target, amount) {
     return `#${toHex(mix(rgb.r, target, amount))}${toHex(mix(rgb.g, target, amount))}${toHex(mix(rgb.b, target, amount))}`
 }
 
+// Preserve the configured hue, adjusting only when small text would blend into the background.
+function actionColor(rgb, dark) {
+    const linear = channel => {
+        const c = channel / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    }
+    for (let step = 0; step <= 20; step++) {
+        const color = mixColor(rgb, dark ? 255 : 0, step / 20)
+        const { r, g, b } = hexToRgb(color)
+        const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        if (dark ? luminance >= 0.34 : luminance <= 0.13) return color
+    }
+}
+
 export function applyPrimaryColor(color) {
     const value = typeof color === 'string' && hexToRgb(color) ? color : DEFAULT_PRIMARY_COLOR
     const rgb = hexToRgb(value)
     const root = document.documentElement
 
     root.style.setProperty('--el-color-primary', value)
+    root.style.setProperty('--mail-action-light', actionColor(rgb, false))
+    root.style.setProperty('--mail-action-dark', actionColor(rgb, true))
     root.style.setProperty('--el-color-primary-dark-2', mixColor(rgb, 0, 0.2))
     root.style.setProperty('--el-color-primary-light-3', mixColor(rgb, 255, 0.3))
     root.style.setProperty('--el-color-primary-light-5', mixColor(rgb, 255, 0.5))

@@ -5,6 +5,8 @@ import userService from '../src/service/user-service';
 import { recycleReasonConst } from '../src/const/entity-const';
 import { dbInit } from '../src/init/init';
 import { email } from '../src/email/email';
+import blockedSenders from '../src/service/blocked-sender-service';
+import telegramService from '../src/service/telegram-service';
 
 const run = (sql, ...args) => env.db.prepare(sql).bind(...args).run();
 const first = (sql, ...args) => env.db.prepare(sql).bind(...args).first();
@@ -37,6 +39,49 @@ const sendMail = (c, receiveEmail, extra) => emailService.send(c, {
 const external = ['one@outside.test', 'two@outside.test'];
 
 describe('incoming mailing lists', () => {
+	it('blocks only future deliveries for the owner, including other aliases, and stops forwarding', async () => {
+		const alias = 'inbox@example.com';
+		await run('INSERT INTO account(user_id,email) VALUES (?,?)', root.userId, alias);
+		const receive = async (to, from) => {
+			const raw = ['From: ' + from, 'To: ' + to, 'Subject: News', '', 'Content'].join('\r\n');
+			await email({ to, raw: new Response(raw).body }, env);
+			return first('SELECT * FROM email ORDER BY email_id DESC LIMIT 1');
+		};
+		const original = await receive(env.admin, 'News@outside.test');
+		await blockedSenders.block(env.db, root.userId, original.email_id);
+		await blockedSenders.block(env.db, root.userId, original.email_id);
+		expect(await blockedSenders.list(env.db, root.userId)).toEqual(['news@outside.test']);
+		await blockedSenders.unblock(env.db, member.userId, 'news@outside.test');
+		const push = vi.spyOn(telegramService, 'sendEmailToUser');
+		try {
+			const blocked = await receive(alias, 'NEWS@outside.test');
+			expect(blocked).toMatchObject({ is_del: 1, recycle_reason: 'blacklist', status: 0 });
+			expect(blocked.delete_time).toBeTruthy();
+			expect(push).not.toHaveBeenCalled();
+		} finally {
+			push.mockRestore();
+		}
+		expect((await receive(env.admin, 'other@outside.test')).is_del).toBe(0);
+		expect((await receive(sender, 'news@outside.test')).is_del).toBe(0);
+		await blockedSenders.unblock(env.db, root.userId, 'News@outside.test');
+		expect((await receive(alias, 'news@outside.test')).is_del).toBe(0);
+		expect(await first('SELECT is_del FROM email WHERE email_id = ?', original.email_id)).toEqual({ is_del: 0 });
+	});
+
+	it('delivers internal copies independently, preserving the sent copy and other recipients', async () => {
+		const account = await first('SELECT account_id FROM account WHERE email = ?', env.admin);
+		await run('INSERT INTO email(user_id,account_id,send_email) VALUES (?,?,?)', root.userId, account.account_id, sender);
+		const { id } = await first('SELECT MAX(email_id) AS id FROM email');
+		await blockedSenders.block(env.db, root.userId, id);
+		const [sent] = await sendMail(context(), [env.admin, sender]);
+		expect(sent.isDel).toBe(0);
+		const { results } = await env.db.prepare('SELECT user_id,is_del,recycle_reason FROM email WHERE email_id > ? ORDER BY email_id').bind(sent.emailId).all();
+		expect(results).toEqual([
+			{ user_id: root.userId, is_del: 1, recycle_reason: 'blacklist' },
+			{ user_id: member.userId, is_del: 0, recycle_reason: null }
+		]);
+	});
+
 	it('keeps the folded unsubscribe header through delivery, migration and inbox retrieval', async () => {
 		const raw = [
 			'From: Updates <updates@outside.test>',
@@ -216,6 +261,7 @@ describe('user deletion and recovery', () => {
 		await run('INSERT INTO contact(user_id, email) VALUES (?,?), (?,?)', id, other, root.userId, sender);
 		await run('INSERT INTO translation_config(user_id) VALUES (?)', id);
 		await run('INSERT INTO user_telegram(user_id) VALUES (?)', id);
+		await run('INSERT INTO blocked_sender(user_id,address) VALUES (?,?)', id, other);
 		await run("INSERT INTO telegram_binding(code_hash,user_id,expires_at) VALUES ('code',?,CURRENT_TIMESTAMP)", id);
 		await run("INSERT INTO login_session(token,user_id,expires_at) VALUES ('token',?,0)", id);
 		await run("INSERT INTO reg_key(code,user_id) VALUES ('invite',?)", id);
@@ -223,7 +269,7 @@ describe('user deletion and recovery', () => {
 		await env.kv.put('auth-uid:' + id, 'session');
 		await userService.physicsDelete(context(), { userIds: String(id) });
 		for (const table of ['user', 'account', 'email', 'star', 'attachments', 'contact', 'translation_config',
-			'user_telegram', 'telegram_binding', 'login_session']) {
+			'user_telegram', 'telegram_binding', 'login_session', 'blocked_sender']) {
 			expect(await first(`SELECT 1 FROM ${table} WHERE user_id = ?`, id), table).toBeNull();
 		}
 		expect(await first("SELECT user_id FROM reg_key WHERE code = 'invite'")).toEqual({ user_id: 0 });

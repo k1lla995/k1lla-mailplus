@@ -135,6 +135,7 @@ button, input, select, textarea {
     --el-box-shadow-light: var(--ds-shadow-raised);
     --el-box-shadow: var(--ds-shadow-overlay);
     --el-color-primary: #1890ff;
+    --mail-action-color: var(--mail-action-light, var(--el-color-primary-dark-2));
     --el-color-primary-dark-2: #1064c0;
     --el-color-primary-light-3: #4dabff;
     --el-color-primary-light-5: #69c0ff;
@@ -177,6 +178,7 @@ button, input, select, textarea {
 }
 
 .dark {
+    --mail-action-color: var(--mail-action-dark, var(--el-color-primary-light-3));
     --extra-light-fill: #191919;
     --light-ill: #262727;
     --light-border: #414243;

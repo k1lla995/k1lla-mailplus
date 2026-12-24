@@ -27,9 +27,13 @@
                 <div class="send-name">
                   <span>{{ email.name }}</span>
                   <span><{{ email.sendEmail }}></span>
-                  <el-button v-if="unsubscribe" class="unsubscribe" type="primary" link @click="openUnsubscribe">
+                  <button v-if="canManageSender" class="unsubscribe" type="button" :disabled="senderBusy" @click="openUnsubscribe">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M11 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6M4 7l8 6 8-6M15 18h7"/>
+                    </svg>
                     {{ t('unsubscribe') }}
-                  </el-button>
+                  </button>
                 </div>
               </div>
               <div class="receive"><span class="source">{{$t('recipient')}}</span><span class="receive-email">{{  formateReceive(email.recipient) }}</span></div>
@@ -75,17 +79,29 @@
       </div>
     </el-scrollbar>
     <TranslationDialog ref="translationDialogRef" />
-    <el-dialog v-if="unsubscribe?.kind === 'web'" :key="email.emailId" v-model="showUnsubscribe" :title="t('unsubscribe')"
-               width="min(420px, 92vw)" append-to-body>
-      <p>{{ t('unsubscribeVisit') }}</p>
-      <strong class="unsubscribe-origin" dir="ltr">{{ unsubscribe.origin }}</strong>
-      <el-alert v-if="unsubscribe.href.startsWith('http:')" type="warning" :closable="false"
-                :title="t('unsubscribeHttpWarning')" show-icon />
-      <p>{{ t('unsubscribeWarning') }}</p>
+    <el-dialog v-if="canManageSender && action" :key="email.emailId" v-model="showUnsubscribe"
+               :title="t(action.kind === 'web' ? 'unsubscribe' : action.kind === 'block' ? 'blockSender' : 'unblockSender')"
+               width="min(420px, 92vw)" append-to-body :close-on-click-modal="false"
+               :show-close="!senderBusy" :close-on-press-escape="!senderBusy">
+      <template v-if="action.kind === 'web'">
+        <p>{{ t('unsubscribeVisit') }}</p>
+        <strong class="unsubscribe-origin" dir="ltr">{{ action.origin }}</strong>
+        <el-alert v-if="action.href.startsWith('http:')" type="warning" :closable="false"
+                  :title="t('unsubscribeHttpWarning')" show-icon />
+        <p>{{ t('unsubscribeWarning') }}</p>
+      </template>
+      <template v-else>
+        <p>{{ t(action.kind === 'block' ? 'unsubscribeUnavailable' : 'senderAlreadyBlocked') }}</p>
+        <strong class="unsubscribe-origin" dir="ltr">{{ action.address }}</strong>
+        <p>{{ t(action.kind === 'block' ? 'blockSenderHint' : 'unblockSenderHint') }}</p>
+      </template>
       <template #footer>
-        <el-button @click="showUnsubscribe = false">{{ t('cancel') }}</el-button>
-        <el-button type="primary" tag="a" :href="unsubscribe.href" target="_blank" rel="noopener noreferrer"
+        <el-button :disabled="senderBusy" @click="showUnsubscribe = false">{{ t('cancel') }}</el-button>
+        <el-button v-if="action.kind === 'web'" class="unsubscribe-confirm" type="primary" tag="a" :href="action.href" target="_blank" rel="noopener noreferrer"
                    @click="showUnsubscribe = false">{{ t('openUnsubscribePage') }}</el-button>
+        <el-button v-else class="unsubscribe-confirm" type="primary" :loading="senderBusy" @click="confirmSenderChange">
+          {{ t(action.kind === 'block' ? 'blockSender' : 'unblockSender') }}
+        </el-button>
       </template>
     </el-dialog>
     <el-image-viewer
@@ -118,6 +134,8 @@ import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import {hasPerm} from '@/perm/perm.js'
 import {findUnsubscribe} from '@/utils/unsubscribe.js'
+import {blockSender, getBlockedSenders, unblockSender} from '@/request/my.js'
+import {isEmail} from '@/utils/verify-utils.js'
 import { gsap, reduceMotion } from '@/utils/motion.js'
 import TranslationDialog from '@/components/translation-dialog/index.vue'
 
@@ -138,10 +156,10 @@ let contentTimeline
 const messageHtml = ref('')
 const messageBody = ref(null)
 const showUnsubscribe = ref(false)
-const unsubscribe = computed(() => {
-  if (emailStore.contentData.delType === 'physics' || !userStore.user.userId || email.value?.userId !== userStore.user.userId) return null
-  return findUnsubscribe(email.value, messageBody.value?.renderedBody, canSendTo)
-})
+const action = ref(null)
+const senderBusy = ref(false)
+const canManageSender = computed(() => emailStore.contentData.delType !== 'physics' &&
+    email.value?.type === 0 && !!userStore.user.userId && email.value.userId === userStore.user.userId)
 
 function canSendTo(address) {
   const mail = email.value
@@ -151,17 +169,53 @@ function canSendTo(address) {
   return sendType !== 'internal' || settingStore.domainList.includes(address.slice(address.lastIndexOf('@')))
 }
 
-function openUnsubscribe() {
-  if (!unsubscribe.value) return
-  if (unsubscribe.value.kind === 'mail') {
-    uiStore.writerRef.openUnsubscribe(email.value, unsubscribe.value)
+async function openUnsubscribe() {
+  if (!canManageSender.value || senderBusy.value) return
+  const mail = email.value
+  const target = findUnsubscribe(mail, messageBody.value?.renderedBody, canSendTo)
+  if (target?.kind === 'mail') {
+    uiStore.writerRef.openUnsubscribe(mail, target)
+    return
+  }
+  if (target) {
+    action.value = target
   } else {
-    showUnsubscribe.value = true
+    const address = (mail.sendEmail || '').trim().toLowerCase()
+    if (address.length > 254 || !isEmail(address)) return ElMessage.warning(t('invalidSender'))
+    senderBusy.value = true
+    try {
+      const blocked = await getBlockedSenders()
+      if (mail !== email.value || !contentRoot.value || !canManageSender.value) return
+      action.value = { kind: blocked.includes(address) ? 'unblock' : 'block', address, emailId: mail.emailId }
+    } catch {
+      return // The request interceptor displays the error.
+    } finally {
+      senderBusy.value = false
+    }
+  }
+  showUnsubscribe.value = true
+}
+
+async function confirmSenderChange() {
+  const pending = action.value
+  if (!canManageSender.value || senderBusy.value || pending?.emailId !== email.value.emailId) return
+  senderBusy.value = true
+  try {
+    if (pending.kind === 'block') await blockSender(pending.emailId)
+    else await unblockSender(pending.address)
+    if (pending !== action.value || !contentRoot.value) return
+    showUnsubscribe.value = false
+    ElMessage.success(t(pending.kind === 'block' ? 'senderBlocked' : 'senderUnblocked'))
+  } catch {
+    // Leave the dialog open so the user can retry.
+  } finally {
+    senderBusy.value = false
   }
 }
 
 watch(email, async (mail, _, onCleanup) => {
   showUnsubscribe.value = false
+  action.value = null
   let active = true
   onCleanup(() => { active = false })
   closePreview()
@@ -381,7 +435,20 @@ const handleDelete = () => {
 .unsubscribe-origin {
   display: block;
   margin: 10px 0;
+  color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
+}
+
+.unsubscribe-confirm {
+  --el-button-bg-color: var(--mail-action-color);
+  --el-button-border-color: var(--mail-action-color);
+  --el-button-text-color: var(--el-bg-color);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--mail-action-color) 86%, var(--el-text-color-primary));
+  --el-button-hover-border-color: var(--el-button-hover-bg-color);
+  --el-button-hover-text-color: var(--el-bg-color);
+  --el-button-active-bg-color: var(--el-button-hover-bg-color);
+  --el-button-active-border-color: var(--el-button-hover-bg-color);
+  --el-button-active-text-color: var(--el-bg-color);
 }
 
 .scrollbar {
@@ -507,6 +574,7 @@ const handleDelete = () => {
 
       .send {
         display: flex;
+        align-items: baseline;
         margin-bottom: 6px;
 
         .send-name {
@@ -516,12 +584,35 @@ const handleDelete = () => {
           align-items: center;
           min-width: 0;
           overflow-wrap: anywhere;
-          column-gap: 5px;
+          gap: 4px 5px;
         }
 
         .unsubscribe {
-          margin-inline-start: 3px;
-          font-weight: 500;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          min-height: 28px;
+          margin-inline-start: 4px;
+          padding: 3px 10px;
+          border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+          border-radius: 999px;
+          color: var(--mail-action-color);
+          background-color: color-mix(in srgb, currentColor 7%, transparent);
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+
+          &:hover, &:focus-visible {
+            background-color: color-mix(in srgb, currentColor 13%, transparent);
+            border-color: currentColor;
+          }
+          &:focus-visible { outline-color: currentColor; }
+          &:disabled { cursor: progress; }
+          @media (max-width: 767px) {
+            margin-inline-start: 0;
+            min-height: 32px;
+          }
         }
       }
 

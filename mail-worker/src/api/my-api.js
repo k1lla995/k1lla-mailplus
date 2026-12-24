@@ -4,6 +4,21 @@ import userService from '../service/user-service';
 import result from '../model/result';
 import userContext from '../security/user-context';
 import userTelegramService from '../service/user-telegram-service';
+import blockedSenders from '../service/blocked-sender-service';
+
+app.get('/my/blocked-senders', async (c) => {
+	return c.json(result.ok(await blockedSenders.list(c.env.db, userContext.getUserId(c))));
+});
+
+app.put('/my/blocked-senders', async (c) => {
+	const { emailId } = await c.req.json();
+	return c.json(result.ok(await blockedSenders.block(c.env.db, userContext.getUserId(c), emailId)));
+});
+
+app.delete('/my/blocked-senders', async (c) => {
+	const { address } = await c.req.json();
+	return c.json(result.ok(await blockedSenders.unblock(c.env.db, userContext.getUserId(c), address)));
+});
 
 app.get('/my/loginUserInfo', async (c) => {
 	const user = await userService.loginUserInfo(c, userContext.getUserId(c));

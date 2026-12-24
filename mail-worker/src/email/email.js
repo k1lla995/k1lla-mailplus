@@ -14,6 +14,7 @@ import aiService from '../service/ai-service';
 import adminUtils from '../utils/admin-utils';
 import disposableDomainService from '../service/disposable-domain-service';
 import { resolveRecycleReason } from '../utils/recycle-reason-utils';
+import blockedSenders from '../service/blocked-sender-service';
 
 export async function email(message, env, ctx) {
 
@@ -69,7 +70,8 @@ export async function email(message, env, ctx) {
 			 userRow = await userService.selectByIdIncludeDel({ env: env }, account.userId);
 		}
 
-		let recipientBlocked = false;
+		const blocked = await blockedSenders.blockedRecipients(env.db, account ? [account.userId] : [], email.from?.address);
+		let recipientBlocked = blocked.has(account?.userId);
 		if (account && !adminUtils.isAdminUser(userRow, env.admin)) {
 
 			let { banEmail, availDomain } = await roleService.selectByUserId({ env: env }, account.userId);

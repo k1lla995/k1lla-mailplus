@@ -418,7 +418,7 @@ As admin, open **System Settings** and configure as needed:
 
 ### Step 8: Upgrade an existing instance
 
-> **Unsubscribe** — Deploy the frontend and Worker together, then run the migration below immediately to add `email.list_unsubscribe` before resuming mail delivery. New messages retain the sender's unsubscribe header. Older messages can still show the button when the body contains a recognizable unsubscribe link.
+> **Unsubscribe** — Deploy the frontend and Worker together, then run the migration below immediately to add `email.list_unsubscribe` before resuming mail delivery. Every received message in your personal mailbox has an Unsubscribe button. It uses the sender's unsubscribe header or a recognizable link in the body. If neither is available, you can block the address. Future messages from it go to Trash across all your mailboxes. Manage your list under Settings → Blocked senders. Installations with the previous unsubscribe migration create the block list table automatically.
 >
 > **Upgrading from legacy sessions** — Deploy the frontend and Worker together. Users must sign in again once and old Telegram preview links expire. The session table is created automatically. No new secret is needed. Device sessions last up to 30 days. Changing your password requires your current password and signs out all devices.
 >

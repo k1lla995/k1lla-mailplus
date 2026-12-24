@@ -23,6 +23,26 @@ const login = async (password, email = env.admin) => {
 const info = async token => (await json('/my/loginUserInfo', token)).code;
 
 describe('device session lifecycle', () => {
+	it('only blocks senders of received mail owned by the authenticated user, including after upgrading', async () => {
+		const token = await login(await init());
+		const path = '/my/blocked-senders';
+		const { data: user } = await json('/my/loginUserInfo', token);
+		await env.db.exec('DROP TABLE blocked_sender');
+		expect((await json(path)).code).toBe(401);
+		expect((await json(path, token)).data).toEqual([]);
+		const add = async (owner, type) => (await env.db.prepare(
+			'INSERT INTO email(user_id,account_id,type,send_email) VALUES (?,?,?,?) RETURNING email_id AS id'
+		).bind(owner, user.account.accountId, type, 'Sender@outside.test').first()).id;
+		for (const emailId of [await add(user.userId, 1), await add(0, 0), -1]) {
+			expect((await json(path, token, 'PUT', { emailId })).code).toBe(404);
+		}
+		const emailId = await add(user.userId, 0);
+		expect((await json(path, token, 'PUT', { emailId, address: 'ignored@example.com', userId: 0 })).code).toBe(200);
+		expect((await json(path, token)).data).toEqual(['sender@outside.test']);
+		expect((await json(path, token, 'DELETE', { address: 'Sender@outside.test' })).code).toBe(200);
+		expect((await json(path, token)).data).toEqual([]);
+	});
+
 	it('keeps browser credentials in a scoped cookie and rejects cross-origin and unmarked requests', async () => {
 		const password = await init();
 		const origin = 'https://example.com';

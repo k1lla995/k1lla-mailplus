@@ -4,6 +4,18 @@ export function loginUserInfo() {
     return http.get('/my/loginUserInfo')
 }
 
+export function getBlockedSenders() {
+    return http.get('/my/blocked-senders')
+}
+
+export function blockSender(emailId) {
+    return http.put('/my/blocked-senders', { emailId })
+}
+
+export function unblockSender(address) {
+    return http.delete('/my/blocked-senders', { data: { address } })
+}
+
 export function resetPassword(password, currentPassword) {
     return http.put('/my/resetPassword', {password, currentPassword})
 }

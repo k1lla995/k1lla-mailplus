@@ -52,6 +52,21 @@
         <el-option label="English" value="en" @pointerdown.prevent.stop="changeLang('en')"/>
       </el-select>
     </div>
+    <section class="blocked-senders">
+      <div class="title">{{ t('blockedSenders') }}</div>
+      <p>{{ t('blockedSendersHint') }}</p>
+      <el-button v-if="blockedError" @click="loadBlockedSenders">{{ t('retryBlockedSenders') }}</el-button>
+      <el-skeleton v-else-if="!blocked" :rows="1" animated />
+      <p v-else-if="!blocked.length">{{ t('noBlockedSenders') }}</p>
+      <ul v-else>
+        <li v-for="address in blocked" :key="address">
+          <span dir="ltr">{{ address }}</span>
+          <el-button :disabled="!!removing" :loading="removing === address" @click="removeBlockedSender(address)">
+            {{ t('unblockSender') }}
+          </el-button>
+        </li>
+      </ul>
+    </section>
     <div class="translation-setting">
       <div class="title">{{ $t('translationSettings') }}</div>
       <div class="translation-summary">
@@ -155,7 +170,7 @@
 <script setup>
 import {clearLocalSession} from '@/utils/session.js'
 import {computed, reactive, ref, watch, defineOptions} from 'vue'
-import {createTelegramBinding, resetPassword, setTelegramPush, telegramConfig, unbindTelegram, userDelete} from "@/request/my.js";
+import {createTelegramBinding, getBlockedSenders, resetPassword, setTelegramPush, telegramConfig, unblockSender, unbindTelegram, userDelete} from "@/request/my.js";
 import {useUserStore} from "@/store/user.js";
 import {accountSetName} from "@/request/account.js";
 import {useAccountStore} from "@/store/account.js";
@@ -384,6 +399,34 @@ function removeTelegramBinding() {
   })
 }
 
+const blocked = ref(null)
+const blockedError = ref(false)
+const removing = ref('')
+
+async function loadBlockedSenders() {
+  blockedError.value = false
+  try {
+    blocked.value = await getBlockedSenders()
+  } catch {
+    blockedError.value = true
+  }
+}
+
+async function removeBlockedSender(address) {
+  if (removing.value) return
+  removing.value = address
+  try {
+    await unblockSender(address)
+    blocked.value = blocked.value.filter(item => item !== address)
+    ElMessage.success(t('senderUnblocked'))
+  } catch {
+    // Keep the entry visible on failure. The request interceptor shows the error.
+  } finally {
+    removing.value = ''
+  }
+}
+
+loadBlockedSenders()
 loadTelegram()
 loadTranslationConfig()
 
@@ -575,6 +618,30 @@ function submitPwd() {
 
     .language-select {
       width: 100px;
+    }
+  }
+
+  .blocked-senders {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    margin-bottom: 40px;
+    font-size: 14px;
+    p { color: var(--regular-text-color); }
+    ul {
+      width: 100%;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--light-border-color);
+      span { overflow-wrap: anywhere; }
+      .el-button { flex-shrink: 0; }
     }
   }
 

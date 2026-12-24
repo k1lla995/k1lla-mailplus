@@ -8,6 +8,7 @@ import accountService from './account-service';
 import BizError from '../error/biz-error';
 import emailUtils from '../utils/email-utils';
 import verifyUtils from '../utils/verify-utils';
+import blockedSenders from './blocked-sender-service';
 import fileUtils from '../utils/file-utils';
 import { Resend } from 'resend';
 import attService from './att-service';
@@ -678,6 +679,7 @@ const emailService = {
 
 		//查询所有收件人权限身份
 		const userIds = accountList.map(accountRow => accountRow.userId);
+		const blocked = await blockedSenders.blockedRecipients(c.env.db, userIds, sendEmailData.sendEmail);
 		let roleList = await roleService.selectByUserIds(c, userIds);
 
 		//封装数据库准备保存到数据库
@@ -703,6 +705,11 @@ const emailService = {
 				emailValues.accountId = accountRow.accountId;
 				emailValues.type = emailConst.type.RECEIVE;
 				emailValues.status = emailConst.status.RECEIVE;
+				if (blocked.has(accountRow.userId)) {
+					emailValues.isDel = isDel.DELETE;
+					emailValues.deleteTime = sql`CURRENT_TIMESTAMP`;
+					emailValues.recycleReason = recycleReasonConst.BLACKLIST;
+				}
 
 				const roleRow = roleList.find(roleRow => roleRow.userId === accountRow.userId);
 
