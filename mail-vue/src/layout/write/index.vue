@@ -154,6 +154,7 @@ import {sanitizeEmailHtml} from '@/utils/sanitize-html.js'
 
 defineExpose({
   open,
+  openUnsubscribe,
   openReply,
   openForward,
   openDraft
@@ -374,9 +375,13 @@ async function sendEmail() {
     return
   }
 
-  if (!form.content) {
-    form.content = editor.value.getContent();
+  // Read both MIME parts from the same editor state that the user reviewed.
+  const message = editor.value.readMessage()
+  if (!message) {
+    ElMessage.warning(t('editorUnavailable'))
+    return
   }
+  change(message.content, message.text)
 
   if (!form.content) {
     ElMessage({
@@ -459,6 +464,8 @@ async function sendEmail() {
 
 function resetForm() {
   translationShow.value = false
+  defValue.value = ''
+  form.text = ''
   form.receiveEmail = []
   form.subject = ''
   form.content = ''
@@ -485,6 +492,7 @@ function focusChange() {
 
 async function openForward(email) {
   const content = await resolveInlineImages(email.content, email.emailId)
+  if (show.value || sending) return
   resetForm();
 
   email.subject = email.subject || ''
@@ -494,7 +502,7 @@ async function openForward(email) {
 
   defValue.value = ''
 
-  setTimeout(() => {
+  nextTick(() => {
     defValue.value = `
       ${sanitizeEmailHtml(content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${escapeText(email.text)}</pre>`}
     `
@@ -512,6 +520,7 @@ async function openForward(email) {
 
 async function openReply(email) {
   const content = await resolveInlineImages(email.content, email.emailId)
+  if (show.value || sending) return
   resetForm();
 
   email.subject = email.subject || ''
@@ -527,7 +536,7 @@ async function openReply(email) {
 
   defValue.value = ''
 
-  setTimeout(() => {
+  nextTick(() => {
     defValue.value = `
     <div></div>
     <div>
@@ -558,6 +567,10 @@ function escapeText(value) {
 }
 
 function open() {
+  if (sending) {
+    ElMessage.warning(t('sendingErrorMsg'))
+    return
+  }
   if (!accountStore.currentAccount.email) {
     form.sendEmail = userStore.user.email;
     form.accountId = userStore.user.account.accountId;
@@ -571,11 +584,32 @@ function open() {
   editor.value.focus()
 }
 
+function openUnsubscribe(mail, { address, subject, body }) {
+  if (sending || show.value) {
+    ElMessage.warning(t('sendingErrorMsg'))
+    return
+  }
+  resetForm()
+  // In the unified inbox the selected account may differ from the original recipient.
+  form.accountId = mail.accountId
+  form.sendEmail = mail.toEmail
+  form.name = mail.toEmail.split('@')[0]
+  form.receiveEmail = [address]
+  form.subject = subject
+  form.text = body
+  form.content = '<div>' + escapeText(body).replace(/\r\n?|\n/g, '<br>') + '</div>'
+  defValue.value = form.content
+  show.value = true
+  editor.value.focus()
+  ElMessage.info(t('unsubscribeDraftHint'))
+}
+
 function openDraft(draft) {
+  if (show.value || sending) return
   translationShow.value = false
   Object.assign(form, {...draft})
   defValue.value = ''
-  setTimeout(() => defValue.value = form.content)
+  nextTick(() => defValue.value = form.content)
   show.value = true;
   editor.value.focus()
 }
@@ -595,6 +629,7 @@ onUnmounted(() => {
 });
 
 function close() {
+  if (!show.value) return
 
   if (selectStatus) openSelect();
 

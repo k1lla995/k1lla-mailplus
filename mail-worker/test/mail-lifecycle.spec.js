@@ -4,6 +4,7 @@ import emailService from '../src/service/email-service';
 import userService from '../src/service/user-service';
 import { recycleReasonConst } from '../src/const/entity-const';
 import { dbInit } from '../src/init/init';
+import { email } from '../src/email/email';
 
 const run = (sql, ...args) => env.db.prepare(sql).bind(...args).run();
 const first = (sql, ...args) => env.db.prepare(sql).bind(...args).first();
@@ -35,7 +36,59 @@ const sendMail = (c, receiveEmail, extra) => emailService.send(c, {
 }, member.userId);
 const external = ['one@outside.test', 'two@outside.test'];
 
+describe('incoming mailing lists', () => {
+	it('keeps the folded unsubscribe header through delivery, migration and inbox retrieval', async () => {
+		const raw = [
+			'From: Updates <updates@outside.test>',
+			'To: ' + env.admin,
+			'Subject: Newsletter',
+			'List-Unsubscribe: <mailto:leave@outside.test>,',
+			' <https://outside.test/leave?id=abc>',
+			'', 'News'
+		].join('\r\n');
+		await email({ to: env.admin, raw: new Response(raw).body }, env);
+		await dbInit.v4_5DB(context());
+		const { list } = await emailService.list(context(), { type: 0, allReceive: 1, size: 10 }, root.userId);
+		expect(list).toHaveLength(1);
+		expect(list[0].listUnsubscribe).toBe('<mailto:leave@outside.test>, <https://outside.test/leave?id=abc>');
+		const otherInbox = await emailService.list(context(), { type: 0, allReceive: 1, size: 10 }, member.userId);
+		expect(otherInbox.list).toHaveLength(0);
+		const admin = await emailService.allList(context(), { size: 10 });
+		const latest = await emailService.allEmailLatest(context(), { emailId: 0 });
+		for (const row of [admin.list[0], admin.latestEmail, latest[0]]) {
+			expect(row.emailId).toBe(list[0].emailId);
+			expect(row).not.toHaveProperty('listUnsubscribe');
+		}
+	});
+
+	it('delivers mail without storing ambiguous or oversized unsubscribe headers', async () => {
+		for (const header of [
+			'List-Unsubscribe: <https://one.example/>\r\nLIST-UNSUBSCRIBE: <https://two.example/>',
+			'List-Unsubscribe: <https://news.example/' + 'a'.repeat(8192) + '>'
+		]) {
+			const raw = ['From: updates@outside.test', 'To: ' + env.admin, header, '', 'News'].join('\r\n');
+			await email({ to: env.admin, raw: new Response(raw).body }, env);
+		}
+		const { list } = await emailService.list(context(), { type: 0, allReceive: 1, size: 10 }, root.userId);
+		expect(list.map(mail => mail.listUnsubscribe)).toEqual([null, null]);
+	});
+});
+
 describe('outgoing mail quota', () => {
+	it('checks individual addresses and single-line headers before reserving quota or sending', async () => {
+		const send = vi.fn();
+		const c = context(send);
+		for (const extra of [
+			{ receiveEmail: [external.join(',')] }, { receiveEmail: [null] },
+			{ subject: 'Two\r\nlines' }, { name: 'Two\nlines' }, { subject: ['invalid'] }
+		]) {
+			await expect(sendMail(c, external, extra)).rejects.toMatchObject({ code: 400 });
+		}
+		await expect(sendMail(c, external, { accountId: -1 })).rejects.toThrow();
+		expect(send).not.toHaveBeenCalled();
+		expect(await used()).toBe(0);
+	});
+
 	it('reserves all recipients atomically before calling the provider', async () => {
 		const send = vi.fn(async () => {
 			expect(await used()).toBe(2);

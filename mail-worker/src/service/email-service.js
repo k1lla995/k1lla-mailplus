@@ -1,12 +1,13 @@
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, recycleReasonConst, settingConst } from '../const/entity-const';
-import { and, desc, eq, gt, inArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, count, asc, sql, ne, or, like, lte, gte, getTableColumns } from 'drizzle-orm';
 import { star } from '../entity/star';
 import settingService from './setting-service';
 import accountService from './account-service';
 import BizError from '../error/biz-error';
 import emailUtils from '../utils/email-utils';
+import verifyUtils from '../utils/verify-utils';
 import fileUtils from '../utils/file-utils';
 import { Resend } from 'resend';
 import attService from './att-service';
@@ -25,6 +26,8 @@ import constant from '../const/constant';
 
 const DELETE_BATCH_SIZE = 500;
 const AUTO_CLEAN_BATCHES = 5;
+// Unsubscribe headers may contain recipient-specific tokens. Keep them in the owner's mailbox.
+const { listUnsubscribe: _privateHeader, ...adminMailColumns } = getTableColumns(email);
 
 function trashCutoff() {
 	return dayjs().subtract(30, 'day').format('YYYY-MM-DD HH:mm:ss');
@@ -358,6 +361,12 @@ const emailService = {
 
 		//判断接收方是不是全部为站内邮箱
 		if (!Array.isArray(receiveEmail) || !receiveEmail.length) throw new BizError(t('emptyEmail'));
+		if (receiveEmail.some(address => typeof address !== 'string' || address.length > 254 || !verifyUtils.isEmail(address))) {
+			throw new BizError(t('notEmail'), 400);
+		}
+		if ([name, subject].some(value => value != null && (typeof value !== 'string' || /[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/.test(value)))) {
+			throw new BizError(t('invalidMailHeader'), 400);
+		}
 		const allInternal = receiveEmail.every(email => {
 			const domain = '@' + emailUtils.getDomain(email);
 			return domainList.includes(domain);
@@ -952,7 +961,7 @@ const emailService = {
 			conditions.unshift(lt(email.emailId, emailId));
 		}
 
-		const query = orm(c).select({ ...email, userEmail: user.email })
+		const query = orm(c).select({ ...adminMailColumns, userEmail: user.email })
 			.from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
 			.where(and(...conditions));
@@ -970,7 +979,7 @@ const emailService = {
 
 		const listQuery = query.limit(size).all();
 		const totalQuery = queryCount.get();
-		const latestEmailQuery = orm(c).select().from(email)
+		const latestEmailQuery = orm(c).select(adminMailColumns).from(email)
 			.where(and(
 				eq(email.type, emailConst.type.RECEIVE),
 				ne(email.status, emailConst.status.SAVING)
@@ -996,7 +1005,7 @@ const emailService = {
 
 		const { emailId } = params;
 
-		let list = await orm(c).select({...email, userEmail: user.email}).from(email)
+		let list = await orm(c).select({ ...adminMailColumns, userEmail: user.email }).from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
 			.where(
 				and(

@@ -99,6 +99,8 @@ export async function email(message, env, ctx) {
 			blacklisted: ruleReason === recycleReasonConst.BLACKLIST || recipientBlocked
 		});
 		const moveToRecycle = recycleReason != null;
+		const unsubscribeHeaders = email.headers.filter(header => header.key === 'list-unsubscribe');
+		const listUnsubscribe = unsubscribeHeaders.length === 1 ? unsubscribeHeaders[0].value.trim() : '';
 		const params = {
 			toEmail: message.to,
 			toName: toName,
@@ -114,6 +116,7 @@ export async function email(message, env, ctx) {
 			inReplyTo: email.inReplyTo,
 			relation: email.references,
 			messageId: email.messageId,
+			listUnsubscribe: listUnsubscribe && listUnsubscribe.length <= 8192 ? listUnsubscribe : null,
 			userId: account ? account.userId : 0,
 			accountId: account ? account.accountId : 0,
 			isDel: isDel.DELETE,

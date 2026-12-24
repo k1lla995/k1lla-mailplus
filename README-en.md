@@ -418,6 +418,8 @@ As admin, open **System Settings** and configure as needed:
 
 ### Step 8: Upgrade an existing instance
 
+> **Unsubscribe** — Deploy the frontend and Worker together, then run the migration below immediately to add `email.list_unsubscribe` before resuming mail delivery. New messages retain the sender's unsubscribe header. Older messages can still show the button when the body contains a recognizable unsubscribe link.
+>
 > **Upgrading from legacy sessions** — Deploy the frontend and Worker together. Users must sign in again once and old Telegram preview links expire. The session table is created automatically. No new secret is needed. Device sessions last up to 30 days. Changing your password requires your current password and signs out all devices.
 >
 > **Previously public attachments** — Disable [public R2 development URLs and public custom domains](https://developers.cloudflare.com/r2/buckets/public-buckets/) or [public S3 reads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html). Purge any existing CDN caches for attachments and previews. Direct public bucket URLs bypass Worker checks. The Worker still serves public backgrounds and icons.

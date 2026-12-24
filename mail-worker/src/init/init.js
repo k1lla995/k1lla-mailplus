@@ -74,9 +74,14 @@ const dbInit = {
 		await this.v4_2DB(c);
 		await this.v4_3DB(c);
 		await this.v4_4DB(c);
+		await this.v4_5DB(c);
 		await c.env.db.prepare('CREATE INDEX IF NOT EXISTS idx_attachment_email_key ON attachments(email_id, key)').run();
 		await ensureSessionSchema(c.env.db);
 		await settingService.refresh(c);
+	},
+
+	async v4_5DB(c) {
+		await runMigrationStatement(c, 'ALTER TABLE email ADD COLUMN list_unsubscribe TEXT;');
 	},
 
 	async v4_4DB(c) {

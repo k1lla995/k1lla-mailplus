@@ -25,8 +25,11 @@
             <div>
               <div class="send"><span class="send-source">{{$t('from')}}</span>
                 <div class="send-name">
-                  <span class="send-name-title">{{ email.name }}</span>
+                  <span>{{ email.name }}</span>
                   <span><{{ email.sendEmail }}></span>
+                  <el-button v-if="unsubscribe" class="unsubscribe" type="primary" link @click="openUnsubscribe">
+                    {{ t('unsubscribe') }}
+                  </el-button>
                 </div>
               </div>
               <div class="receive"><span class="source">{{$t('recipient')}}</span><span class="receive-email">{{  formateReceive(email.recipient) }}</span></div>
@@ -39,7 +42,7 @@
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
           </div>
           <el-scrollbar class="htm-scrollbar motion-body" :class="attachments.length === 0 ? 'bottom-distance' : ''">
-            <ShadowHtml class="shadow-html" :html="messageHtml" v-if="email.content" />
+            <ShadowHtml ref="messageBody" :key="email.emailId" class="shadow-html" :html="messageHtml" v-if="email.content" />
             <pre v-else class="email-text" >{{email.text}}</pre>
           </el-scrollbar>
           <div class="att motion-attachments" v-if="attachments.length > 0">
@@ -72,6 +75,19 @@
       </div>
     </el-scrollbar>
     <TranslationDialog ref="translationDialogRef" />
+    <el-dialog v-if="unsubscribe?.kind === 'web'" :key="email.emailId" v-model="showUnsubscribe" :title="t('unsubscribe')"
+               width="min(420px, 92vw)" append-to-body>
+      <p>{{ t('unsubscribeVisit') }}</p>
+      <strong class="unsubscribe-origin" dir="ltr">{{ unsubscribe.origin }}</strong>
+      <el-alert v-if="unsubscribe.href.startsWith('http:')" type="warning" :closable="false"
+                :title="t('unsubscribeHttpWarning')" show-icon />
+      <p>{{ t('unsubscribeWarning') }}</p>
+      <template #footer>
+        <el-button @click="showUnsubscribe = false">{{ t('cancel') }}</el-button>
+        <el-button type="primary" tag="a" :href="unsubscribe.href" target="_blank" rel="noopener noreferrer"
+                   @click="showUnsubscribe = false">{{ t('openUnsubscribePage') }}</el-button>
+      </template>
+    </el-dialog>
     <el-image-viewer
         v-if="showPreview"
         :url-list="srcList"
@@ -89,6 +105,8 @@ import {emailDelete, emailPermanentDelete, emailRead} from "@/request/email.js";
 import {Icon} from "@iconify/vue";
 import {useEmailStore} from "@/store/email.js";
 import {useAccountStore} from "@/store/account.js";
+import {useSettingStore} from '@/store/setting.js'
+import {useUserStore} from '@/store/user.js'
 import {formatDetailDate} from "@/utils/day.js";
 import {starAdd, starCancel} from "@/request/star.js";
 import {getExtName, formatBytes} from "@/utils/file-utils.js";
@@ -98,11 +116,15 @@ import {allEmailDelete} from "@/request/all-email.js";
 import {useUiStore} from "@/store/ui.js";
 import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
+import {hasPerm} from '@/perm/perm.js'
+import {findUnsubscribe} from '@/utils/unsubscribe.js'
 import { gsap, reduceMotion } from '@/utils/motion.js'
 import TranslationDialog from '@/components/translation-dialog/index.vue'
 
 const uiStore = useUiStore();
 const accountStore = useAccountStore();
+const settingStore = useSettingStore()
+const userStore = useUserStore()
 const emailStore = useEmailStore();
 const router = useRouter()
 const email = computed(() => emailStore.contentData.email)
@@ -114,7 +136,32 @@ const contentRoot = ref(null)
 const translationDialogRef = ref(null)
 let contentTimeline
 const messageHtml = ref('')
+const messageBody = ref(null)
+const showUnsubscribe = ref(false)
+const unsubscribe = computed(() => {
+  if (emailStore.contentData.delType === 'physics' || !userStore.user.userId || email.value?.userId !== userStore.user.userId) return null
+  return findUnsubscribe(email.value, messageBody.value?.renderedBody, canSendTo)
+})
+
+function canSendTo(address) {
+  const mail = email.value
+  const sendType = userStore.user.role?.sendType
+  if (!mail.toEmail || !mail.accountId || !hasPerm('email:send')) return false
+  if (settingStore.settings.send === 1 || sendType === 'ban') return false
+  return sendType !== 'internal' || settingStore.domainList.includes(address.slice(address.lastIndexOf('@')))
+}
+
+function openUnsubscribe() {
+  if (!unsubscribe.value) return
+  if (unsubscribe.value.kind === 'mail') {
+    uiStore.writerRef.openUnsubscribe(email.value, unsubscribe.value)
+  } else {
+    showUnsubscribe.value = true
+  }
+}
+
 watch(email, async (mail, _, onCleanup) => {
+  showUnsubscribe.value = false
   let active = true
   onCleanup(() => { active = false })
   closePreview()
@@ -331,6 +378,12 @@ const handleDelete = () => {
 }
 
 
+.unsubscribe-origin {
+  display: block;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+
 .scrollbar {
   height: calc(100% - 38px);
   width: 100%;
@@ -460,10 +513,15 @@ const handleDelete = () => {
           color: var(--regular-text-color);
           display: flex;
           flex-wrap: wrap;
+          align-items: center;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          column-gap: 5px;
         }
 
-        .send-name-title {
-          padding-right: 5px;
+        .unsubscribe {
+          margin-inline-start: 3px;
+          font-weight: 500;
         }
       }
 

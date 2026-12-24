@@ -416,6 +416,8 @@ https://mail.example.com/api/init/a1b2c3d4e5f6...
 
 ### 第 8 步：升级已有实例
 
+> **取消订阅** — 发布前后端后，请立即按下方步骤执行数据库迁移，新增 `email.list_unsubscribe` 字段后再恢复收发邮件。新邮件会保存发件人提供的退订方式。旧邮件仍可通过正文中明确的退订链接显示按钮。
+>
 > **从旧版会话升级**：请一起发布前后端。现有用户需要重新登录一次，旧 Telegram 预览链接会失效。会话表自动创建，无需新密钥。每个设备登录最长有效 30 天，修改密码需要输入当前密码，成功后所有设备都要重新登录。
 >
 > **曾公开过附件的站点**：关闭 [R2 公开开发地址和公开自定义域名](https://developers.cloudflare.com/r2/buckets/public-buckets/) 或 [S3 公共读取](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)，清除 CDN 上旧的附件和预览缓存。Worker 无法限制绕过应用的存储桶直链。站点背景和图标仍由 Worker 公开提供。

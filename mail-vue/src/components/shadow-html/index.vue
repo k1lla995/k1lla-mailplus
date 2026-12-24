@@ -5,7 +5,7 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { sanitizeEmailHtml } from '@/utils/sanitize-html.js'
 
 const props = defineProps({
@@ -17,6 +17,8 @@ const props = defineProps({
 
 const container = ref(null)
 const contentBox = ref(null)
+const renderedBody = shallowRef(null)
+defineExpose({ renderedBody })
 let shadowRoot = null
 
 function updateContent() {
@@ -67,7 +69,9 @@ function updateContent() {
     <div class="shadow-content"></div>
   `
 
-  shadowRoot.querySelector('.shadow-content').innerHTML = cleanedHtml
+  const body = shadowRoot.querySelector('.shadow-content')
+  body.innerHTML = cleanedHtml
+  renderedBody.value = body
 }
 
 function autoScale() {
@@ -100,6 +104,8 @@ watch(() => props.html, () => {
 
 <style scoped>
 .content-box {
+  /* Keep positioning and stacking inside the message, below mailbox controls. */
+  contain: paint;
   width: 100%;
   height: 100%;
   overflow: hidden;

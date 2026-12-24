@@ -5,6 +5,7 @@ const zh = {
 	regDisabled: '注册功能已关闭',
 	emptyEmail: '邮箱不能为空',
 	notEmail: '非法邮箱',
+	invalidMailHeader: '发件人名称或主题包含无效字符',
 	notExistDomain: '不存在的邮箱域名',
 	isDelAccount: '该邮箱已被注销',
 	isRegAccount: '该邮箱已被注册',

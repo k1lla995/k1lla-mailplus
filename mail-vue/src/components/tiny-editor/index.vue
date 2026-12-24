@@ -16,6 +16,7 @@ defineExpose({
   clearEditor,
   focus,
   getContent,
+  readMessage,
   setContent
 })
 
@@ -49,7 +50,7 @@ onBeforeUnmount(() => {
 });
 
 watch(() => props.defValue, (newValue) => {
-  if (editor.value && editor.value.getContent() !== newValue) {
+  if (isInitialized.value && editor.value.getContent() !== newValue) {
     editor.value.setContent(newValue);
   }
 });
@@ -68,7 +69,7 @@ const language = computed(() => {
 })
 
 function clearEditor() {
-  if (editor.value) {
+  if (isInitialized.value) {
     editor.value.setContent('');
   }
 }
@@ -160,12 +161,17 @@ function initEditor() {
 
 function focus() {
   nextTick(() => {
-    editor.value.focus()
+    if (isInitialized.value) editor.value.focus()
   })
 }
 
 function getContent() {
-  return editor.value.getContent()
+  return isInitialized.value ? editor.value.getContent() : ''
+}
+
+function readMessage() {
+  if (!isInitialized.value) return null
+  return { content: editor.value.getContent(), text: editor.value.getContent({ format: 'text' }) }
 }
 
 function setContent(value) {
@@ -176,6 +182,7 @@ function setContent(value) {
 
 
 function destroyEditor() {
+  isInitialized.value = false
   if (editor.value) {
     editor.value.destroy();
     editor.value = null;
